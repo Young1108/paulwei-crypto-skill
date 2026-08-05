@@ -51,9 +51,26 @@ PLAN_EXPIRY_SECONDS = 4 * 60 * 60
 CANDLE_INTERVAL_MS = 60 * 1000
 MARKET_STALE_SECONDS = 30
 BACKUP_RETENTION_COUNT = 20
-PROPOSE_COOLDOWN_SECONDS = 15 * 60
+# 成功生成可挂单草案后的冷却；有待确认草案时本身已会阻断新草案。
+PROPOSE_COOLDOWN_SECONDS = 3 * 60
+# 行情判断为 wait（暂不适合入场）时的短冷却：只防连点刷分析，不是扫描本身需要 60 秒。
+WAIT_PROPOSE_COOLDOWN_SECONDS = 10
+# 练习模式观望后不冷却，方便反复扫描练流程。
+PRACTICE_WAIT_PROPOSE_COOLDOWN_SECONDS = 0
 MIN_PROPOSE_COOLDOWN_SECONDS = 60
 MAX_PROPOSE_COOLDOWN_SECONDS = 60 * 60
+
+# 策略模式：strict=魏神风格严格确认；practice=放宽入场仅用于 paper 练流程。
+STRATEGY_MODES = {"strict", "practice"}
+DEFAULT_STRATEGY_MODE = "strict"
+
+# 来自 BTC-Trading-Since-2020 卖出成交标定（见 scripts/calibrate_short_setup.py）：
+# - 约 55% 卖出成交落在 24h 高点 2% 以内 → 压力区/反弹做空是真实高频路径
+# - 仅约 43% 同时低于 MA7 与 MA14 → 双均线弱势是充分条件但不是历史必要条件
+# - 中位卖出价相对滚动均线接近 0 → 并非只在深度超买时才卖
+CALIBRATION_NEAR_HIGH_PCT = 0.02
+CALIBRATION_PRACTICE_NEAR_RESISTANCE_PCT = 0.025
+CALIBRATION_PRACTICE_SINGLE_MA_OK = True
 
 
 class PaperBotError(Exception):
@@ -179,9 +196,17 @@ def validate_proposal_cooldown_seconds(value):
     return seconds
 
 
+def validate_strategy_mode(value):
+    mode = str(value or DEFAULT_STRATEGY_MODE).strip().lower()
+    if mode not in STRATEGY_MODES:
+        raise PaperBotError("strategy mode must be strict or practice.")
+    return mode
+
+
 def default_settings():
     return {
         "proposal_cooldown_seconds": PROPOSE_COOLDOWN_SECONDS,
+        "strategy_mode": DEFAULT_STRATEGY_MODE,
     }
 
 
@@ -195,6 +220,10 @@ def normalize_settings(raw_settings):
         )
     except PaperBotError:
         settings["proposal_cooldown_seconds"] = PROPOSE_COOLDOWN_SECONDS
+    try:
+        settings["strategy_mode"] = validate_strategy_mode(settings.get("strategy_mode"))
+    except PaperBotError:
+        settings["strategy_mode"] = DEFAULT_STRATEGY_MODE
     return settings
 
 
@@ -307,6 +336,7 @@ def initial_state(balance):
         "last_proposal_at": None,
         "last_proposal_status": None,
         "last_proposal_reason": None,
+        "last_setup_checklist": None,
         "last_action": "initialized"
     }
 
@@ -321,6 +351,7 @@ def migrate_state(state):
     state.setdefault("funding_snapshots", [])
     state.setdefault("equity_snapshots", [])
     state_settings(state)
+    state.setdefault("last_setup_checklist", None)
     state.setdefault("last_tick_at", None)
     state.setdefault("last_candle_time", None)
     state.setdefault("last_processed_candle_time", None)
@@ -381,13 +412,30 @@ def is_risk_locked(state):
     return daily_pnl <= lock_amount, daily_pnl, lock_amount
 
 
+def effective_proposal_cooldown_seconds(state):
+    """按上次草案结果选择冷却时长：wait 用短冷却，placeable 用账本设置。"""
+    status = state.get("last_proposal_status")
+    if status == "wait":
+        mode = state_settings(state).get("strategy_mode", DEFAULT_STRATEGY_MODE)
+        if mode == "practice":
+            return PRACTICE_WAIT_PROPOSE_COOLDOWN_SECONDS
+        return WAIT_PROPOSE_COOLDOWN_SECONDS
+    return state_settings(state)["proposal_cooldown_seconds"]
+
+
 def proposal_cooldown_remaining(state, now_ms=None):
     last_ms = parse_utc_ms(state.get("last_proposal_at"))
     if last_ms is None:
         return 0
+    # 仅对真正跑过分析的结果计冷却；paused/risk_locked 等不走 record_proposal_attempt。
+    status = state.get("last_proposal_status")
+    if status not in {"wait", "placeable"}:
+        return 0
+    cooldown_seconds = effective_proposal_cooldown_seconds(state)
+    if cooldown_seconds <= 0:
+        return 0
     current_ms = now_ms if now_ms is not None else epoch_ms()
     elapsed_seconds = max(0.0, (current_ms - last_ms) / 1000)
-    cooldown_seconds = state_settings(state)["proposal_cooldown_seconds"]
     return max(0, int(math.ceil(cooldown_seconds - elapsed_seconds)))
 
 
@@ -422,7 +470,13 @@ def proposal_control_summary(state):
     return {
         "can_propose": not blockers,
         "blockers": blockers,
-        "cooldown_seconds": state_settings(state)["proposal_cooldown_seconds"],
+        "cooldown_seconds": effective_proposal_cooldown_seconds(state),
+        "configured_cooldown_seconds": state_settings(state)["proposal_cooldown_seconds"],
+        "wait_cooldown_seconds": (
+            PRACTICE_WAIT_PROPOSE_COOLDOWN_SECONDS
+            if state_settings(state).get("strategy_mode") == "practice"
+            else WAIT_PROPOSE_COOLDOWN_SECONDS
+        ),
         "cooldown_remaining_seconds": cooldown_remaining,
         "last_proposal_at": state.get("last_proposal_at"),
         "last_proposal_status": state.get("last_proposal_status"),
@@ -715,46 +769,148 @@ def short_psych_price(target, ending):
     return round_price(base, "up")
 
 
-def choose_short_setup(analysis):
+def _pct_gap(price, reference, above=True):
+    if not reference or price <= 0:
+        return None
+    if above:
+        return round((reference - price) / price * 100, 3)
+    return round((price - reference) / price * 100, 3)
+
+
+def evaluate_short_checklist(analysis):
+    """结构化评估做空条件，供 UI 展示差哪一条。"""
     price = float(analysis["price"]["current"])
-    trend4h = analysis["structure_4h"]["trend"]
+    trend4h = str(analysis["structure_4h"]["trend"])
     supports = [float(value) for value in analysis["levels"].get("support", [])]
     resistances = [float(value) for value in analysis["levels"].get("resistance", [])]
-    zones = analysis["structure_4h"].get("key_zones", [])
     ma7 = float(analysis["ma"]["ma7"])
     ma14 = float(analysis["ma"]["ma14"])
+    ma30 = float(analysis["ma"].get("ma30") or 0) or None
+    ma30_dev = analysis["ma"].get("ma30_dev_pct")
 
     nearest_support = supports[0] if supports else None
+    nearest_resistance = resistances[0] if resistances else None
+    dist_support_pct = _pct_gap(price, nearest_support, above=False) if nearest_support and nearest_support < price else None
+    dist_resist_pct = _pct_gap(price, nearest_resistance, above=True) if nearest_resistance and nearest_resistance >= price else None
+    if nearest_resistance and nearest_resistance < price:
+        dist_resist_pct = round((price - nearest_resistance) / price * 100, 3)
+
     near_support = bool(
         nearest_support and nearest_support < price and (price - nearest_support) / price <= 0.012
     )
-    if near_support and trend4h != "下降趋势":
-        return {
-            "status": "wait",
-            "reason": "现价贴近关键支撑且 4h 不是明确下降趋势，不追空。",
-            "price": price,
-            "nearest_support": nearest_support
-        }
-
-    if nearest_support and price < nearest_support * 0.998:
-        entry_low = nearest_support * 1.001
-        entry_high = nearest_support * 1.008
-        return {
-            "status": "placeable",
-            "setup_type": "breakdown_retest_short",
-            "entry_zone": [round_price(entry_low, "up"), round_price(entry_high, "up")],
-            "reason": "价格跌破关键支撑后等待反抽失败。",
-            "invalid_above": round_price(nearest_support * 1.018, "up")
-        }
-
+    broken_support = bool(nearest_support and price < nearest_support * 0.998)
     weak_below_ma = price < ma7 and price < ma14
-    if trend4h != "下降趋势" and not weak_below_ma:
-        return {
-            "status": "wait",
-            "reason": "短线空头确认不足，等待反弹压力或跌破支撑后再评估。",
-            "price": price
-        }
+    weak_below_ma7 = price < ma7
+    trend_down = trend4h == "下降趋势"
+    trend_up = "上升" in trend4h
+    near_resistance = bool(
+        nearest_resistance
+        and nearest_resistance >= price
+        and (nearest_resistance - price) / price <= CALIBRATION_NEAR_HIGH_PCT
+    )
+    near_resistance_practice = bool(
+        nearest_resistance
+        and nearest_resistance >= price
+        and (nearest_resistance - price) / price <= CALIBRATION_PRACTICE_NEAR_RESISTANCE_PCT
+    )
+    not_chasing_support = not (near_support and not trend_down)
 
+    checks = [
+        {
+            "id": "not_chasing_support",
+            "label": "不在支撑附近追空",
+            "passed": not_chasing_support,
+            "detail": (
+                f"现价贴近支撑 {nearest_support}（距 {dist_support_pct}%）且 4h 非下降，禁止追空"
+                if not not_chasing_support
+                else (f"距支撑 {dist_support_pct}%" if dist_support_pct is not None else "无近端支撑压力")
+            ),
+            "gap_pct": dist_support_pct,
+        },
+        {
+            "id": "breakdown",
+            "label": "跌破关键支撑",
+            "passed": broken_support,
+            "detail": (
+                f"已跌破支撑 {nearest_support}"
+                if broken_support
+                else (
+                    f"未跌破；最近支撑 {nearest_support}，上方约 {dist_support_pct}%"
+                    if nearest_support and dist_support_pct is not None
+                    else "缺少可用支撑位"
+                )
+            ),
+            "gap_pct": dist_support_pct,
+            "level": nearest_support,
+        },
+        {
+            "id": "trend_4h",
+            "label": "4h 下降趋势",
+            "passed": trend_down,
+            "detail": f"当前 4h 结构：{trend4h}",
+            "gap_pct": None,
+        },
+        {
+            "id": "below_ma_pair",
+            "label": "价格在 MA7 与 MA14 下方",
+            "passed": weak_below_ma,
+            "detail": (
+                f"现价 {price:.1f}；MA7 {ma7:.1f}（{'下方' if price < ma7 else '上方 ' + str(round((price-ma7)/ma7*100, 2)) + '%'}）；"
+                f"MA14 {ma14:.1f}（{'下方' if price < ma14 else '上方 ' + str(round((price-ma14)/ma14*100, 2)) + '%'}）"
+            ),
+            "gap_pct": round((price - ma7) / ma7 * 100, 3) if price >= ma7 else round((price - ma14) / ma14 * 100, 3) if price >= ma14 else 0.0,
+        },
+        {
+            "id": "near_resistance",
+            "label": f"接近压力区（≤{CALIBRATION_NEAR_HIGH_PCT*100:.0f}%）",
+            "passed": near_resistance,
+            "detail": (
+                f"距阻力 {nearest_resistance} 约 {dist_resist_pct}%"
+                if nearest_resistance and dist_resist_pct is not None
+                else "缺少可用阻力位"
+            ),
+            "gap_pct": dist_resist_pct,
+            "level": nearest_resistance,
+        },
+    ]
+    if ma30 is not None:
+        checks.append({
+            "id": "ma30_context",
+            "label": "MA30 背景（参考）",
+            "passed": True,
+            "detail": f"MA30 {ma30:.1f}；偏离 {ma30_dev if ma30_dev is not None else round((price-ma30)/ma30*100, 2)}%",
+            "gap_pct": float(ma30_dev) if ma30_dev is not None else _pct_gap(price, ma30, above=False),
+            "informational": True,
+        })
+
+    passed_core = sum(1 for c in checks if c["passed"] and not c.get("informational"))
+    return {
+        "price": price,
+        "trend4h": trend4h,
+        "nearest_support": nearest_support,
+        "nearest_resistance": nearest_resistance,
+        "flags": {
+            "near_support": near_support,
+            "broken_support": broken_support,
+            "weak_below_ma": weak_below_ma,
+            "weak_below_ma7": weak_below_ma7,
+            "trend_down": trend_down,
+            "trend_up": trend_up,
+            "near_resistance": near_resistance,
+            "near_resistance_practice": near_resistance_practice,
+            "not_chasing_support": not_chasing_support,
+        },
+        "checks": checks,
+        "passed_count": passed_core,
+        "total_count": sum(1 for c in checks if not c.get("informational")),
+        "calibration_note": (
+            "标定参考：魏神历史卖出成交约 55% 靠近 24h 高点 2% 内；"
+            "仅约 43% 同时低于 MA7+MA14。strict 保留质量过滤，practice 放宽练流程。"
+        ),
+    }
+
+
+def _rebound_entry_zone(analysis, price, resistances, zones):
     above_zones = [
         zone for zone in zones
         if float(zone.get("high", 0)) > price
@@ -765,18 +921,127 @@ def choose_short_setup(analysis):
         entry_high = max(float(zone["high"]), entry_low * 1.006)
     elif resistances:
         entry_low = max(resistances[0], price * 1.003)
-        entry_high = max(resistances[-1], entry_low * 1.01)
+        entry_high = max(resistances[-1] if len(resistances) > 1 else resistances[0] * 1.01, entry_low * 1.01)
     else:
         entry_low = price * 1.006
         entry_high = price * 1.018
+    return entry_low, entry_high
 
-    return {
-        "status": "placeable",
-        "setup_type": "rebound_failure_short",
-        "entry_zone": [round_price(entry_low, "up"), round_price(entry_high, "up")],
-        "reason": "4h/均线结构偏弱，等待反弹到压力区承压。",
-        "invalid_above": round_price(entry_high * 1.012, "up")
-    }
+
+def choose_short_setup(analysis, mode=DEFAULT_STRATEGY_MODE):
+    mode = validate_strategy_mode(mode)
+    checklist = evaluate_short_checklist(analysis)
+    flags = checklist["flags"]
+    price = checklist["price"]
+    trend4h = checklist["trend4h"]
+    supports = [float(value) for value in analysis["levels"].get("support", [])]
+    resistances = [float(value) for value in analysis["levels"].get("resistance", [])]
+    zones = analysis["structure_4h"].get("key_zones", [])
+    nearest_support = checklist["nearest_support"]
+
+    def wait_payload(reason, blockers):
+        return {
+            "status": "wait",
+            "reason": reason,
+            "price": price,
+            "nearest_support": nearest_support,
+            "strategy_mode": mode,
+            "setup_checklist": checklist,
+            "blockers": blockers,
+        }
+
+    def placeable_payload(setup_type, entry_zone, reason, invalid_above, practice=False):
+        return {
+            "status": "placeable",
+            "setup_type": setup_type,
+            "entry_zone": [round_price(entry_zone[0], "up"), round_price(entry_zone[1], "up")],
+            "reason": reason,
+            "invalid_above": round_price(invalid_above, "up"),
+            "strategy_mode": mode,
+            "practice": practice,
+            "setup_checklist": checklist,
+        }
+
+    # 硬过滤：贴支撑且非下降趋势时不追空（practice 也保留，避免明显逆向）
+    if not flags["not_chasing_support"]:
+        return wait_payload(
+            "现价贴近关键支撑且 4h 不是明确下降趋势，不追空。",
+            ["not_chasing_support"],
+        )
+
+    if flags["broken_support"] and nearest_support:
+        entry_low = nearest_support * 1.001
+        entry_high = nearest_support * 1.008
+        return placeable_payload(
+            "breakdown_retest_short",
+            (entry_low, entry_high),
+            "价格跌破关键支撑后等待反抽失败。",
+            nearest_support * 1.018,
+        )
+
+    # 标定增强：靠近压力区且非上升趋势 → 反弹做空（历史卖出常见于高位附近）
+    if flags["near_resistance"] and not flags["trend_up"]:
+        entry_low, entry_high = _rebound_entry_zone(analysis, price, resistances, zones)
+        return placeable_payload(
+            "resistance_rebound_short",
+            (entry_low, entry_high),
+            "现价接近压力区（标定：历史卖出约 55% 靠近短线高位），等待承压回落。",
+            entry_high * 1.012,
+        )
+
+    if flags["trend_down"] or flags["weak_below_ma"]:
+        entry_low, entry_high = _rebound_entry_zone(analysis, price, resistances, zones)
+        return placeable_payload(
+            "rebound_failure_short",
+            (entry_low, entry_high),
+            "4h/均线结构偏弱，等待反弹到压力区承压。",
+            entry_high * 1.012,
+        )
+
+    if mode == "practice":
+        # 练习模式：单均线弱势或更宽压力区即可出单；仍标 practice 供 UI 提示。
+        if flags["weak_below_ma7"] or flags["near_resistance_practice"]:
+            entry_low, entry_high = _rebound_entry_zone(analysis, price, resistances, zones)
+            return placeable_payload(
+                "practice_relaxed_short",
+                (entry_low, entry_high),
+                "练习模式放宽确认：仅要求单均线弱势或靠近压力区，用于熟悉挂单流程。",
+                entry_high * 1.012,
+                practice=True,
+            )
+        # 仍无结构时给出明确演示挂单（限价在现价上方），绝不伪装成 strict 信号。
+        entry_low = price * 1.008
+        entry_high = price * 1.02
+        return placeable_payload(
+            "practice_demo_short",
+            (entry_low, entry_high),
+            "练习模式演示草案：当前严格条件未满足，生成上方限价空单供你走完确认/成交流程。",
+            entry_high * 1.012,
+            practice=True,
+        )
+
+    missing = []
+    if flags["near_resistance"] and flags["trend_up"]:
+        missing.append(f"4h 非上升（现为{trend4h}，虽靠近压力区也不追空）")
+    if not flags["trend_down"]:
+        missing.append("4h 下降趋势")
+    if not flags["weak_below_ma"]:
+        missing.append("价格在 MA7+MA14 下方")
+    if not flags["near_resistance"]:
+        missing.append(f"接近压力区(≤{CALIBRATION_NEAR_HIGH_PCT*100:.0f}%)")
+    if not flags["broken_support"]:
+        missing.append("跌破关键支撑")
+    # 去重保持顺序
+    deduped = []
+    for item in missing:
+        if item not in deduped:
+            deduped.append(item)
+    return wait_payload(
+        "短线空头确认不足，等待反弹压力或跌破支撑后再评估。"
+        f"（还差：{'、'.join(deduped)}）",
+        [c["id"] for c in checklist["checks"] if not c["passed"] and not c.get("informational")]
+        + (["trend_not_up"] if flags["near_resistance"] and flags["trend_up"] else []),
+    )
 
 
 def split_contracts(total_contracts):
@@ -792,12 +1057,18 @@ def build_short_plan(state, analysis, risk_pct, leverage):
     if risk_pct <= 0 or risk_pct > MAX_RISK_PCT:
         raise PaperBotError(f"risk_pct must be > 0 and <= {MAX_RISK_PCT}.")
 
-    setup = choose_short_setup(analysis)
+    strategy_mode = state_settings(state)["strategy_mode"]
+    setup = choose_short_setup(analysis, mode=strategy_mode)
+    if setup.get("setup_checklist"):
+        state["last_setup_checklist"] = setup["setup_checklist"]
     if setup["status"] != "placeable":
         return {
             "ok": True,
             "status": setup["status"],
             "reason": setup["reason"],
+            "strategy_mode": strategy_mode,
+            "setup_checklist": setup.get("setup_checklist"),
+            "blockers": setup.get("blockers", []),
             "analysis": {
                 "price": analysis["price"]["current"],
                 "provider": analysis["data_source"]["provider"],
@@ -868,6 +1139,8 @@ def build_short_plan(state, analysis, risk_pct, leverage):
     return {
         "ok": True,
         "status": "placeable",
+        "strategy_mode": strategy_mode,
+        "setup_checklist": setup.get("setup_checklist"),
         "plan": {
             "plan_id": plan_id,
             "created_at": utc_now(),
@@ -878,6 +1151,9 @@ def build_short_plan(state, analysis, risk_pct, leverage):
             "side": "short",
             "setup_type": setup["setup_type"],
             "reason": setup["reason"],
+            "strategy_mode": strategy_mode,
+            "practice": bool(setup.get("practice")),
+            "setup_checklist": setup.get("setup_checklist"),
             "account_equity": round(equity, 4),
             "risk_pct": risk_pct,
             "risk_amount_usdt": risk_amount,
@@ -952,11 +1228,17 @@ def command_settings(args):
     path = state_path_from_args(args)
     state = load_state(path)
     updated = False
+    settings = state_settings(state)
     raw_cooldown = getattr(args, "proposal_cooldown_seconds", None)
     if raw_cooldown is not None:
-        state_settings(state)["proposal_cooldown_seconds"] = validate_proposal_cooldown_seconds(raw_cooldown)
+        settings["proposal_cooldown_seconds"] = validate_proposal_cooldown_seconds(raw_cooldown)
+        updated = True
+    raw_mode = getattr(args, "strategy_mode", None)
+    if raw_mode is not None:
+        settings["strategy_mode"] = validate_strategy_mode(raw_mode)
         updated = True
     if updated:
+        state["settings"] = settings
         save_state(path, state)
     return {
         "ok": True,
@@ -969,7 +1251,11 @@ def command_settings(args):
                 "min": MIN_PROPOSE_COOLDOWN_SECONDS,
                 "max": MAX_PROPOSE_COOLDOWN_SECONDS,
                 "default": PROPOSE_COOLDOWN_SECONDS,
-            }
+            },
+            "strategy_mode": {
+                "choices": sorted(STRATEGY_MODES),
+                "default": DEFAULT_STRATEGY_MODE,
+            },
         }
     }
 
@@ -1200,15 +1486,30 @@ def command_propose(args):
     if cooldown_remaining > 0:
         if expired_items:
             save_state(path, state)
+        last_status = state.get("last_proposal_status")
+        last_reason = state.get("last_proposal_reason")
+        cool_secs = effective_proposal_cooldown_seconds(state)
+        if last_status == "wait" and last_reason:
+            reason = (
+                f"草案生成冷却中（观望后防连点，仅 {cool_secs} 秒，不是扫描本身很慢）。"
+                f"上次未生成可挂单计划：{last_reason}"
+            )
+        elif last_status == "placeable":
+            reason = (
+                "草案生成冷却中（成功出计划后的冷却）。"
+                "若已有待确认草案，请先确认挂单或取消；否则稍后再试。"
+            )
+        else:
+            reason = "草案生成处于冷却期，避免重复请求行情分析。"
         return {
             "ok": True,
             "status": "cooldown",
-            "reason": "草案生成处于冷却期，避免重复请求行情分析和反复生成同类判断。",
-            "cooldown_seconds": PROPOSE_COOLDOWN_SECONDS,
+            "reason": reason,
+            "cooldown_seconds": cool_secs,
             "cooldown_remaining_seconds": cooldown_remaining,
             "last_proposal_at": state.get("last_proposal_at"),
-            "last_proposal_status": state.get("last_proposal_status"),
-            "last_proposal_reason": state.get("last_proposal_reason"),
+            "last_proposal_status": last_status,
+            "last_proposal_reason": last_reason,
             "expired_items": expired_items
         }
 
@@ -1712,6 +2013,9 @@ def status_payload(state, market=None, market_error=None, expired_items=None):
         "performance": performance_summary(state, unrealized),
         "risk_summary": risk_summary(state),
         "proposal_control": proposal_control_summary(state),
+        "settings": state_settings(state),
+        "strategy_mode": state_settings(state)["strategy_mode"],
+        "last_setup_checklist": state.get("last_setup_checklist"),
         "risk_locked": is_risk_locked(state)[0],
         "trading_paused": bool(state.get("trading_paused")),
         "pause_reason": state.get("pause_reason"),
@@ -1771,6 +2075,7 @@ def build_parser():
 
     settings_parser = subparsers.add_parser("settings")
     settings_parser.add_argument("--proposal-cooldown-seconds", type=int)
+    settings_parser.add_argument("--strategy-mode", choices=sorted(STRATEGY_MODES))
     settings_parser.add_argument("--state-path")
     settings_parser.set_defaults(func=command_settings)
 

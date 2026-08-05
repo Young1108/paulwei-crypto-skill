@@ -3,117 +3,30 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>BTC Paper 交易</title>
+    <title>BTC 模拟交易 · 新手版</title>
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
     <header class="topbar">
-      <div>
-        <p class="eyebrow">MEXC BTC_USDT · Paper Only</p>
-        <h1>BTC 模拟交易</h1>
+      <div class="topbar-left">
+        <div>
+          <p class="eyebrow">MEXC BTC 永续 · 纯模拟盘</p>
+          <h1>BTC 模拟交易</h1>
+        </div>
+        <div class="topbar-price" id="topbarPrice" title="BTC 实时价（滚动时随时可见）">
+          <span class="price" id="topbarPriceValue">--</span>
+          <span class="change" id="topbarChangeValue">--</span>
+        </div>
       </div>
-      <div class="status-pill" id="connectionStatus">连接中</div>
+      <div class="topbar-right">
+        <a class="help-link" href="#guide">使用说明</a>
+        <div class="status-pill" id="connectionStatus">连接中</div>
+      </div>
     </header>
 
+    <div class="toast-host" id="toastHost" aria-live="polite"></div>
+
     <main class="shell">
-      <section class="panel focus">
-        <div class="paper-warning">
-          <strong>只做模拟</strong>
-          <span>不会连接真实账户，不需要 API Key，不会真实下单。</span>
-        </div>
-
-        <div class="next-step">
-          <p class="eyebrow">下一步</p>
-          <h2 id="nextStepTitle">读取状态中</h2>
-          <p id="nextStepText">正在连接本地 paper 账本。</p>
-          <p class="data-line" id="dataStatusText">行情状态：读取中</p>
-        </div>
-
-        <div class="actions">
-          <button id="initBtn" class="secondary">重置 500U 模拟账户</button>
-          <button id="proposeBtn" class="primary">生成做空草案</button>
-          <button id="scanBtn">扫描一次</button>
-          <button id="placeBtn">确认为模拟挂单</button>
-          <button id="tickBtn">刷新行情并模拟成交</button>
-          <button id="cancelBtn" class="danger">取消草案/挂单</button>
-        </div>
-
-        <div class="manual-guard">
-          <div>
-            <strong>新草案</strong>
-            <span id="pauseStatusText">读取中</span>
-          </div>
-          <div class="guard-controls">
-            <button id="pauseBtn" class="danger">暂停新草案</button>
-            <button id="resumeBtn" class="ghost">恢复</button>
-          </div>
-        </div>
-
-        <div class="auto-run">
-          <div>
-            <strong>自动运行</strong>
-            <span id="autoStatusText">未启动</span>
-            <span id="preflightStatusText">自检未运行</span>
-          </div>
-          <div class="auto-controls">
-            <label class="inline-field">
-              <span>模式</span>
-              <select id="autoModeInput">
-                <option value="tick">Tick</option>
-                <option value="scan">Scan</option>
-              </select>
-            </label>
-            <label class="inline-field">
-              <span>间隔</span>
-              <input id="autoIntervalInput" type="number" value="60" min="5" max="3600" step="5">
-            </label>
-            <label class="inline-field">
-              <span>错误阈值</span>
-              <input id="autoMaxErrorInput" type="number" value="3" min="1" max="10" step="1">
-            </label>
-            <button id="preflightBtn" class="ghost">运行前自检</button>
-            <button id="autoStartBtn">启动自动 tick</button>
-            <button id="autoStopBtn" class="ghost">停止</button>
-            <button id="autoResetBtn" class="ghost">重置熔断</button>
-          </div>
-          <div id="preflightChecksView" class="preflight-checks empty">尚未运行自检</div>
-        </div>
-
-        <details class="advanced">
-          <summary>高级设置</summary>
-          <div class="settings">
-            <label class="field">
-              <span>虚拟资金</span>
-              <input id="balanceInput" type="number" value="500" min="1" step="1">
-            </label>
-            <label class="field">
-              <span>风险比例</span>
-              <select id="riskInput">
-                <option value="0.005">0.5% 标准</option>
-                <option value="0.0025">0.25% 试探</option>
-                <option value="0.01">1.0% 激进</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>杠杆</span>
-              <select id="leverageInput">
-                <option value="3">3x</option>
-                <option value="2">2x</option>
-                <option value="1">1x</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>草案冷却秒</span>
-              <input id="proposalCooldownInput" type="number" value="900" min="60" max="3600" step="60">
-            </label>
-            <div class="field">
-              <span id="settingsStatusText">设置未保存</span>
-              <button id="saveSettingsBtn" class="ghost">保存设置</button>
-            </div>
-          </div>
-        </details>
-      </section>
-
       <section class="summary-grid">
         <article class="metric market-metric">
           <span>BTC 实时价</span>
@@ -124,11 +37,11 @@
           <strong id="marketChangeValue">--</strong>
         </article>
         <article class="metric">
-          <span>权益</span>
+          <span>账户权益</span>
           <strong id="equityValue">--</strong>
         </article>
         <article class="metric">
-          <span>日内盈亏</span>
+          <span>今日盈亏</span>
           <strong id="dailyPnlValue">--</strong>
         </article>
         <article class="metric">
@@ -141,71 +54,220 @@
         </article>
       </section>
 
-      <section class="panel">
-        <div class="section-head">
-          <h2>风险 / 事件</h2>
-          <span id="riskEventBadge">0</span>
+      <section class="panel focus">
+        <div class="paper-warning">
+          <strong>只做模拟</strong>
+          <span>不会连接真实账户，不需要 API Key，不会真实下单。亏的只是虚拟金。</span>
         </div>
-        <div class="risk-grid">
-          <article class="mini-metric">
-            <span>单笔标准风险</span>
-            <strong id="standardRiskValue">--</strong>
-          </article>
-          <article class="mini-metric">
-            <span>单笔最大风险</span>
-            <strong id="maxRiskCapValue">--</strong>
-          </article>
-          <article class="mini-metric">
-            <span>日亏损余量</span>
-            <strong id="dailyRiskRemainingValue">--</strong>
-          </article>
-          <article class="mini-metric">
-            <span>日亏损上限</span>
-            <strong id="dailyRiskLimitValue">--</strong>
-          </article>
-          <article class="mini-metric">
-            <span>杠杆上限</span>
-            <strong id="maxLeverageValue">--</strong>
-          </article>
-          <article class="mini-metric">
-            <span>控制状态</span>
-            <strong id="controlStateValue">--</strong>
-          </article>
-          <article class="mini-metric">
-            <span>草案冷却</span>
-            <strong id="proposalCooldownValue">--</strong>
-          </article>
-          <article class="mini-metric">
-            <span>最近草案</span>
-            <strong id="lastProposalValue">--</strong>
-          </article>
+
+        <!-- 新手进度条 -->
+        <nav class="stepper" id="stepper" aria-label="操作进度">
+          <div class="step" data-step="1">
+            <span class="step-num">1</span>
+            <span class="step-label">看行情出计划</span>
+          </div>
+          <div class="step-line"></div>
+          <div class="step" data-step="2">
+            <span class="step-num">2</span>
+            <span class="step-label">确认模拟挂单</span>
+          </div>
+          <div class="step-line"></div>
+          <div class="step" data-step="3">
+            <span class="step-num">3</span>
+            <span class="step-label">等价格成交</span>
+          </div>
+          <div class="step-line"></div>
+          <div class="step" data-step="4">
+            <span class="step-num">4</span>
+            <span class="step-label">持仓与复盘</span>
+          </div>
+        </nav>
+
+        <div class="next-step">
+          <p class="eyebrow">现在该做什么</p>
+          <h2 id="nextStepTitle">读取状态中</h2>
+          <p id="nextStepText">正在连接本地模拟账本。</p>
+          <p class="data-line" id="dataStatusText">行情状态：读取中</p>
+          <div class="primary-action-row">
+            <button id="primaryActionBtn" class="primary hero-btn" type="button">请稍候…</button>
+            <p class="hint" id="primaryActionHint">系统会根据当前状态推荐下一步。</p>
+          </div>
         </div>
-        <div id="riskEventsView" class="empty">暂无风控事件</div>
+
+        <div class="mode-switch panel-inline">
+          <div>
+            <strong>策略模式</strong>
+            <span id="strategyModeText" class="hint">读取中</span>
+          </div>
+          <div class="mode-switch-controls">
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeStrict" value="strict" checked>
+              <span>严格模式</span>
+              <small>魏神风格，条件不够就观望</small>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modePractice" value="practice">
+              <span>练习模式</span>
+              <small>放宽出单，方便练挂单流程</small>
+            </label>
+          </div>
+        </div>
+
+        <section class="checklist-panel" id="checklistPanel">
+          <div class="section-head nested-head">
+            <h2>做空条件检查</h2>
+            <span id="checklistBadge">--</span>
+          </div>
+          <p class="hint" id="checklistSummary">扫描或生成草案后，这里会显示差哪一条条件。</p>
+          <div id="checklistView" class="checklist-view empty">尚未评估</div>
+        </section>
+
+        <div class="actions beginner-actions">
+          <button id="scanBtn" class="primary" type="button" title="先刷新行情，再尝试生成做空计划">
+            <span class="btn-title">① 扫描一次</span>
+            <span class="btn-desc">推荐 · 看行情并生成计划</span>
+          </button>
+          <button id="proposeBtn" type="button" title="只生成做空草案，不刷新成交">
+            <span class="btn-title">生成做空草案</span>
+            <span class="btn-desc">只出计划，不推进成交</span>
+          </button>
+          <button id="placeBtn" type="button" title="把当前草案变成模拟限价挂单">
+            <span class="btn-title">② 确认为模拟挂单</span>
+            <span class="btn-desc">接受计划后点这里</span>
+          </button>
+          <button id="tickBtn" type="button" title="拉取最新行情，检查是否触发成交">
+            <span class="btn-title">③ 刷新并模拟成交</span>
+            <span class="btn-desc">有挂单/持仓时点这里</span>
+          </button>
+          <button id="cancelBtn" class="danger" type="button" title="取消待确认草案和开放挂单">
+            <span class="btn-title">取消草案/挂单</span>
+            <span class="btn-desc">不想做了就取消</span>
+          </button>
+          <button id="initBtn" class="secondary" type="button" title="清空当前模拟账户，重新开始 500U">
+            <span class="btn-title">重置 500U 账户</span>
+            <span class="btn-desc">重开一局（会备份旧账本）</span>
+          </button>
+        </div>
+
+        <details class="collapsible" id="autoRunDetails">
+          <summary>
+            <span>自动运行（进阶）</span>
+            <span class="summary-meta" id="autoStatusText">未启动</span>
+          </summary>
+          <div class="collapsible-body">
+            <p class="hint">
+              开启后按间隔自动刷新。新手建议先手动熟悉三步流程，再开自动。
+              <strong>Scan 模式只生成待确认草案，不会自动下单。</strong>
+            </p>
+            <div class="manual-guard">
+              <div>
+                <strong>新草案开关</strong>
+                <span id="pauseStatusText">读取中</span>
+              </div>
+              <div class="guard-controls">
+                <button id="pauseBtn" class="danger" type="button">暂停新草案</button>
+                <button id="resumeBtn" class="ghost" type="button">恢复</button>
+              </div>
+            </div>
+
+            <div class="auto-run">
+              <div>
+                <strong>自动循环</strong>
+                <span id="preflightStatusText">自检未运行</span>
+              </div>
+              <div class="auto-controls">
+                <label class="inline-field">
+                  <span>模式</span>
+                  <select id="autoModeInput">
+                    <option value="tick">Tick · 只推进成交</option>
+                    <option value="scan" selected>Scan · 推进+尝试出计划</option>
+                  </select>
+                </label>
+                <label class="inline-field">
+                  <span>间隔（秒）</span>
+                  <input id="autoIntervalInput" type="number" value="60" min="5" max="3600" step="5">
+                </label>
+                <label class="inline-field">
+                  <span>连续错误停机</span>
+                  <input id="autoMaxErrorInput" type="number" value="3" min="1" max="10" step="1">
+                </label>
+                <button id="preflightBtn" class="ghost" type="button">运行前自检</button>
+                <button id="autoStartBtn" type="button">启动自动运行</button>
+                <button id="autoStopBtn" class="ghost" type="button">停止</button>
+                <button id="autoResetBtn" class="ghost" type="button">重置熔断</button>
+              </div>
+              <div id="preflightChecksView" class="preflight-checks empty">尚未运行自检</div>
+            </div>
+          </div>
+        </details>
+
+        <details class="advanced collapsible">
+          <summary>高级设置</summary>
+          <div class="settings collapsible-body">
+            <label class="field">
+              <span>虚拟资金（重置时用）</span>
+              <input id="balanceInput" type="number" value="500" min="1" step="1">
+            </label>
+            <label class="field">
+              <span>风险比例</span>
+              <select id="riskInput">
+                <option value="0.005">0.5% 标准（推荐）</option>
+                <option value="0.0025">0.25% 试探</option>
+                <option value="0.01">1.0% 激进</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>杠杆</span>
+              <select id="leverageInput">
+                <option value="3">3x（上限）</option>
+                <option value="2">2x</option>
+                <option value="1">1x</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>成功出计划后冷却（秒）</span>
+              <input id="proposalCooldownInput" type="number" value="180" min="60" max="3600" step="60">
+            </label>
+            <label class="field">
+              <span>策略模式</span>
+              <select id="strategyModeSelect">
+                <option value="strict">strict · 严格</option>
+                <option value="practice">practice · 练习</option>
+              </select>
+            </label>
+            <div class="field">
+              <span id="settingsStatusText">设置未保存</span>
+              <button id="saveSettingsBtn" class="ghost" type="button">保存设置</button>
+            </div>
+          </div>
+        </details>
       </section>
 
-      <section class="panel">
-        <div class="section-head">
-          <h2>当前草案</h2>
-          <span id="planBadge">0</span>
-        </div>
-        <div id="plansView" class="empty">暂无草案</div>
-      </section>
+      <div class="duo-grid">
+        <section class="panel">
+          <div class="section-head">
+            <h2>当前计划</h2>
+            <span id="planBadge">0</span>
+          </div>
+          <div id="plansView" class="empty">暂无草案。点「扫描一次」让系统根据行情生成计划。</div>
+        </section>
 
-      <section class="panel">
-        <div class="section-head">
-          <h2>持仓 / 挂单</h2>
-          <button id="refreshBtn" class="ghost">刷新</button>
-        </div>
-        <div id="positionsView" class="empty">暂无持仓</div>
-        <div id="ordersView"></div>
-      </section>
+        <section class="panel">
+          <div class="section-head">
+            <h2>持仓 / 挂单</h2>
+            <button id="refreshBtn" class="ghost" type="button">刷新</button>
+          </div>
+          <div id="positionsView" class="empty">暂无持仓</div>
+          <div id="ordersView"></div>
+        </section>
+      </div>
 
       <section class="panel">
         <div class="section-head">
           <h2>绩效 / 历史</h2>
           <div class="section-actions">
             <span id="tradeCountBadge">0</span>
-            <button id="exportStateBtn" class="ghost">导出账本</button>
+            <button id="exportStateBtn" class="ghost" type="button">导出账本</button>
           </div>
         </div>
         <div class="performance-grid">
@@ -255,20 +317,184 @@
 
       <section class="panel">
         <div class="section-head">
+          <h2>风险 / 事件</h2>
+          <span id="riskEventBadge">0</span>
+        </div>
+        <div class="risk-grid">
+          <article class="mini-metric">
+            <span>单笔标准风险</span>
+            <strong id="standardRiskValue">--</strong>
+          </article>
+          <article class="mini-metric">
+            <span>单笔最大风险</span>
+            <strong id="maxRiskCapValue">--</strong>
+          </article>
+          <article class="mini-metric">
+            <span>日亏损余量</span>
+            <strong id="dailyRiskRemainingValue">--</strong>
+          </article>
+          <article class="mini-metric">
+            <span>日亏损上限</span>
+            <strong id="dailyRiskLimitValue">--</strong>
+          </article>
+          <article class="mini-metric">
+            <span>杠杆上限</span>
+            <strong id="maxLeverageValue">--</strong>
+          </article>
+          <article class="mini-metric">
+            <span>控制状态</span>
+            <strong id="controlStateValue">--</strong>
+          </article>
+          <article class="mini-metric">
+            <span>草案冷却</span>
+            <strong id="proposalCooldownValue">--</strong>
+          </article>
+          <article class="mini-metric">
+            <span>最近草案</span>
+            <strong id="lastProposalValue">--</strong>
+          </article>
+        </div>
+        <div id="riskEventsView" class="empty">暂无风控事件</div>
+      </section>
+
+      <section class="panel">
+        <div class="section-head">
           <h2>账本备份</h2>
           <div class="section-actions">
             <span id="backupCountBadge">0</span>
-            <button id="backupRefreshBtn" class="ghost">刷新备份</button>
+            <button id="backupRefreshBtn" class="ghost" type="button">刷新备份</button>
           </div>
         </div>
-        <div id="backupsView" class="empty">暂无账本备份</div>
+        <div id="backupsView" class="empty">暂无账本备份。重置账户时会自动备份。</div>
+      </section>
+
+      <section class="panel" id="guide">
+        <div class="section-head">
+          <h2>使用说明（新手必读）</h2>
+          <span class="badge-soft">纯模拟</span>
+        </div>
+        <div class="guide-body">
+          <article class="guide-card">
+            <h3>这是什么？</h3>
+            <p>
+              这是一个 <strong>BTC 合约模拟交易练习器</strong>。
+              用真实的公开行情，在你电脑本地用虚拟金（默认 500U）练：
+              出计划 → 挂限价单 → 等价格成交 → 看盈亏。
+            </p>
+            <ul class="guide-list">
+              <li>不需要注册交易所，不需要 API Key</li>
+              <li>不会动你的真钱，也不会真实下单</li>
+              <li>当前版本只做 <strong>BTC 做空</strong> 模拟</li>
+            </ul>
+          </article>
+
+          <article class="guide-card">
+            <h3>三步上手（最重要）</h3>
+            <ol class="guide-steps">
+              <li>
+                <strong>扫描一次</strong>
+                <span>系统看实时行情，判断是否值得模拟做空，并给出入场/止损/止盈计划。</span>
+              </li>
+              <li>
+                <strong>确认为模拟挂单</strong>
+                <span>你看过计划、认可风险后，再点确认。不点确认 = 不会挂单。</span>
+              </li>
+              <li>
+                <strong>刷新并模拟成交</strong>
+                <span>挂单是限价单，要等价格走到才成交。反复点刷新，或开自动运行。</span>
+              </li>
+            </ol>
+            <p class="hint">页面顶部的「现在该做什么」和绿色大按钮，会按你的进度自动提示下一步。</p>
+          </article>
+
+          <article class="guide-card">
+            <h3>按钮一览</h3>
+            <div class="guide-table">
+              <div><strong>扫描一次</strong><span>新手首选：刷新行情 + 尝试出计划</span></div>
+              <div><strong>生成做空草案</strong><span>只出计划，不推进已有挂单成交</span></div>
+              <div><strong>确认为模拟挂单</strong><span>把草案变成模拟限价挂单</span></div>
+              <div><strong>刷新并模拟成交</strong><span>检查是否触发成交 / 止盈止损</span></div>
+              <div><strong>取消草案/挂单</strong><span>放弃当前计划或开放挂单</span></div>
+              <div><strong>重置 500U 账户</strong><span>清空重来（会自动备份旧账本）</span></div>
+              <div><strong>暂停新草案</strong><span>临时禁止再生成新计划</span></div>
+              <div><strong>自动运行</strong><span>按间隔自动 Tick 或 Scan</span></div>
+            </div>
+          </article>
+
+          <article class="guide-card">
+            <h3>常见问题</h3>
+            <details class="faq">
+              <summary>为什么挂单很久都不成交？</summary>
+              <p>策略用的是<strong>限价挂单等价格</strong>，不是市价追单。挂单价离现价较远时，会一直等到价格靠近才模拟成交。这是正常现象。</p>
+            </details>
+            <details class="faq">
+              <summary>严格模式和练习模式有什么区别？</summary>
+              <p>
+                <strong>严格模式</strong>：贴近魏神风格，破位/双均线弱势/4h 下降/靠近压力区等条件不够就观望。
+                <strong>练习模式</strong>：放宽确认，甚至可生成演示限价空单，方便你走完「确认→成交」流程；计划上会标明 practice。
+                两种都是 Paper 模拟，不接真钱。
+              </p>
+            </details>
+            <details class="faq">
+              <summary>点了扫描却没有生成草案？为什么不能挂单？</summary>
+              <p>
+                <strong>只有状态为「可挂单 / placeable」时才会出现草案。</strong>
+                若结果是「观望 / wait」，看上方「做空条件检查」卡片：差 4h、差均线、还是没破支撑。
+                <strong>系统不会创建计划，因此「确认挂单」无效</strong>——不是坏了。
+                想先练流程：切换到<strong>练习模式</strong>再扫描。
+              </p>
+            </details>
+            <details class="faq">
+              <summary>为什么有草案冷却？要等多久？</summary>
+              <p>
+                冷却是<strong>防连点刷行情分析</strong>，不是扫描本身要跑很久（单次分析通常几秒）。
+                <strong>严格模式观望后</strong>：约 <strong>10 秒</strong>；
+                <strong>练习模式观望后</strong>：<strong>不冷却</strong>，可连续扫描；
+                <strong>成功出计划后</strong>：默认约 <strong>3 分钟</strong>（高级设置可改）。
+                有待确认草案时，请先确认挂单或取消。
+              </p>
+            </details>
+            <details class="faq">
+              <summary>Scan 和 Tick 有什么区别？</summary>
+              <p><strong>Tick</strong>：只刷新行情并模拟成交/止盈止损。<strong>Scan</strong>：先 Tick，再尝试生成新草案（仍需你手动确认挂单）。新手可先用手动「扫描一次」。</p>
+            </details>
+            <details class="faq">
+              <summary>会不会亏真钱？</summary>
+              <p>不会。全程 Paper 模拟，账本只存在本机 <code>data/paper_state.json</code>，没有交易所登录，没有下单签名。</p>
+            </details>
+            <details class="faq">
+              <summary>风控规则是什么？</summary>
+              <p>单笔标准风险 0.5% 账户净值；单笔最大 1%；最大杠杆 3x；日内累计亏损达 2% 后停止生成新计划。这些是系统硬限制。</p>
+            </details>
+            <details class="faq">
+              <summary>服务关掉了怎么办？</summary>
+              <p>在项目目录执行：</p>
+              <pre class="code-block">python3 scripts/paper_server.py --host 127.0.0.1 --port 8787</pre>
+              <p>然后重新打开 <a href="http://127.0.0.1:8787">http://127.0.0.1:8787</a>。</p>
+            </details>
+          </article>
+
+          <article class="guide-card">
+            <h3>名词小词典</h3>
+            <div class="guide-table glossary">
+              <div><strong>草案 / 计划</strong><span>系统给出的待确认交易方案，还不是挂单</span></div>
+              <div><strong>挂单</strong><span>限价等待成交的模拟订单</span></div>
+              <div><strong>做空</strong><span>先卖后买，赌价格下跌赚钱</span></div>
+              <div><strong>止损</strong><span>价格不利时离场，限制亏损</span></div>
+              <div><strong>止盈</strong><span>价格有利时分批兑现利润</span></div>
+              <div><strong>权益</strong><span>账户总价值 = 现金 + 未实现盈亏</span></div>
+              <div><strong>冷却</strong><span>两次生成草案之间的最短间隔</span></div>
+              <div><strong>熔断</strong><span>自动运行连续失败后自动停机保护</span></div>
+            </div>
+          </article>
+        </div>
       </section>
 
       <details class="panel log-panel">
-        <summary>技术日志</summary>
+        <summary>技术日志（一般不用看）</summary>
         <div class="section-head nested">
           <h2>最近事件</h2>
-          <button id="clearLogBtn" class="ghost">清空</button>
+          <button id="clearLogBtn" class="ghost" type="button">清空</button>
         </div>
         <pre id="logView" class="log"></pre>
       </details>

@@ -493,6 +493,7 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
             if action == "settings":
                 args = SimpleNamespace(
                     proposal_cooldown_seconds=payload.get("proposal_cooldown_seconds"),
+                    strategy_mode=payload.get("strategy_mode"),
                     state_path=self.state_path(),
                 )
                 self.send_json(run_paper_command(paper_bot.command_settings, args))

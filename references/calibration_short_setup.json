@@ -1,0 +1,37 @@
+{
+  "source": "/Users/huangjiayang/Documents/workspace/BTC-Trading-Since-2020/api-v1-execution-tradeHistory.csv",
+  "generated_at": "2026-07-15T09:25:45Z",
+  "trade_rows": 98811,
+  "checked_sell_trades": 51187,
+  "rates_pct": {
+    "below_ma7": 49.66,
+    "below_ma14": 51.63,
+    "below_ma7_and_ma14": 42.75,
+    "above_ma7": 50.34,
+    "above_ma30": 50.71,
+    "within_2pct_of_24h_high": 55.42
+  },
+  "median_pct": {
+    "dev_ma7": 0.024,
+    "dev_ma14": -0.154,
+    "dev_ma30": 0.105,
+    "dist_to_24h_high": 1.602
+  },
+  "percentiles_pct": {
+    "dev_ma30_p25": -4.789,
+    "dev_ma30_p75": 7.271,
+    "dist_to_24h_high_p25": 0.247,
+    "dist_to_24h_high_p75": 3.856
+  },
+  "implications_for_paper_bot": {
+    "strict": [
+      "保留破位回抽、双均线弱势、4h 下降趋势路径。",
+      "新增：靠近压力区(≤2%)且非上升趋势可生成反弹做空，对齐历史约 55% 高位附近卖出。",
+      "双均线弱势不是历史必要条件（仅约 43%），因此不可作为唯一门槛。"
+    ],
+    "practice": [
+      "单均线弱势或更宽压力区(≤2.5%)即可出单。",
+      "条件仍不足时生成演示限价空单，仅用于走完确认/成交练习。"
+    ]
+  }
+}

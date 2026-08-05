@@ -78,6 +78,49 @@ class PaperBotUnitTest(unittest.TestCase):
         self.assertLessEqual(result["plan"]["max_loss_usdt"], 2.5)
         self.assertLessEqual(result["plan"]["leverage"], 3.0)
         self.assertEqual(result["plan"]["total_contracts"], sum(e["contracts"] for e in result["plan"]["entries"]))
+        self.assertIn("setup_checklist", result)
+        self.assertEqual(result["strategy_mode"], "strict")
+
+    def test_strict_wait_includes_checklist_blockers(self):
+        state = paper_bot.initial_state(500)
+        result = paper_bot.build_short_plan(
+            state,
+            WAIT_ANALYSIS,
+            paper_bot.STANDARD_RISK_PCT,
+            3.0,
+        )
+        self.assertEqual(result["status"], "wait")
+        self.assertTrue(result.get("setup_checklist"))
+        self.assertGreaterEqual(len(result["setup_checklist"]["checks"]), 4)
+        self.assertTrue(any(not item["passed"] for item in result["setup_checklist"]["checks"] if not item.get("informational")))
+
+    def test_practice_mode_can_generate_demo_plan_when_strict_waits(self):
+        state = paper_bot.initial_state(500)
+        state["settings"]["strategy_mode"] = "practice"
+        result = paper_bot.build_short_plan(
+            state,
+            WAIT_ANALYSIS,
+            paper_bot.STANDARD_RISK_PCT,
+            3.0,
+        )
+        self.assertEqual(result["status"], "placeable")
+        self.assertTrue(result["plan"]["practice"])
+        self.assertIn(result["plan"]["setup_type"], {"practice_relaxed_short", "practice_demo_short"})
+
+    def test_near_resistance_path_is_placeable_in_strict(self):
+        analysis = json.loads(json.dumps(WAIT_ANALYSIS))
+        analysis["price"]["current"] = 77850.0
+        analysis["levels"]["resistance"] = [78000.0, 79000.0]
+        analysis["levels"]["support"] = [74000.0, 73000.0]
+        analysis["structure_4h"]["trend"] = "横盘震荡"
+        setup = paper_bot.choose_short_setup(analysis, mode="strict")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "resistance_rebound_short")
+
+    def test_strategy_mode_validation(self):
+        self.assertEqual(paper_bot.validate_strategy_mode("PRACTICE"), "practice")
+        with self.assertRaises(paper_bot.PaperBotError):
+            paper_bot.validate_strategy_mode("live")
 
     def test_cancel_all_marks_pending_plan_and_open_order(self):
         state = paper_bot.initial_state(500)
@@ -272,16 +315,22 @@ class PaperBotCliTest(unittest.TestCase):
             self.run_cli(["init", "--balance", "500", "--state-path", str(state_path)], env)
 
             before = self.run_cli(["settings", "--state-path", str(state_path)], env)
-            self.assertEqual(before["settings"]["proposal_cooldown_seconds"], 900)
+            self.assertEqual(before["settings"]["proposal_cooldown_seconds"], 180)
+            self.assertEqual(before["settings"]["strategy_mode"], "strict")
 
             updated = self.run_cli([
-                "settings", "--proposal-cooldown-seconds", "120", "--state-path", str(state_path)
+                "settings",
+                "--proposal-cooldown-seconds", "120",
+                "--strategy-mode", "practice",
+                "--state-path", str(state_path),
             ], env)
             self.assertTrue(updated["updated"])
             self.assertEqual(updated["settings"]["proposal_cooldown_seconds"], 120)
+            self.assertEqual(updated["settings"]["strategy_mode"], "practice")
 
             status = self.run_cli(["status", "--no-market", "--state-path", str(state_path)], env)
-            self.assertEqual(status["proposal_control"]["cooldown_seconds"], 120)
+            self.assertEqual(status["proposal_control"]["configured_cooldown_seconds"], 120)
+            self.assertEqual(status["strategy_mode"], "practice")
 
     def test_preflight_passes_for_initialized_state_without_market(self):
         with tempfile.TemporaryDirectory() as tmpdir:

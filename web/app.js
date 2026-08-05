@@ -1,12 +1,26 @@
 const els = {
   connectionStatus: document.querySelector("#connectionStatus"),
+  topbarPrice: document.querySelector("#topbarPrice"),
+  topbarPriceValue: document.querySelector("#topbarPriceValue"),
+  topbarChangeValue: document.querySelector("#topbarChangeValue"),
   nextStepTitle: document.querySelector("#nextStepTitle"),
   nextStepText: document.querySelector("#nextStepText"),
   dataStatusText: document.querySelector("#dataStatusText"),
+  primaryActionBtn: document.querySelector("#primaryActionBtn"),
+  primaryActionHint: document.querySelector("#primaryActionHint"),
+  stepper: document.querySelector("#stepper"),
+  toastHost: document.querySelector("#toastHost"),
   balanceInput: document.querySelector("#balanceInput"),
   riskInput: document.querySelector("#riskInput"),
   leverageInput: document.querySelector("#leverageInput"),
   proposalCooldownInput: document.querySelector("#proposalCooldownInput"),
+  strategyModeSelect: document.querySelector("#strategyModeSelect"),
+  modeStrict: document.querySelector("#modeStrict"),
+  modePractice: document.querySelector("#modePractice"),
+  strategyModeText: document.querySelector("#strategyModeText"),
+  checklistBadge: document.querySelector("#checklistBadge"),
+  checklistSummary: document.querySelector("#checklistSummary"),
+  checklistView: document.querySelector("#checklistView"),
   saveSettingsBtn: document.querySelector("#saveSettingsBtn"),
   settingsStatusText: document.querySelector("#settingsStatusText"),
   initBtn: document.querySelector("#initBtn"),
@@ -68,11 +82,22 @@ const els = {
   logView: document.querySelector("#logView"),
 };
 
+const AUTO_REFRESH_SECONDS = 15;
+
 let latestStatus = null;
+let primaryAction = "scan";
+let lastMarketPrice = null;
+let connectionState = "connecting";
+let refreshCountdown = 0;
 
 function fmt(value, digits = 2) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return "--";
   return Number(value).toFixed(digits);
+}
+
+function fmtPrice(value) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return "--";
+  return Number(value).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 
 function escapeHtml(value) {
@@ -83,6 +108,33 @@ function escapeHtml(value) {
     "\"": "&quot;",
     "'": "&#39;",
   }[char]));
+}
+
+function dismissToast(item) {
+  if (!item || !item.isConnected || item.classList.contains("leaving")) return;
+  item.classList.add("leaving");
+  window.setTimeout(() => item.remove(), 170);
+}
+
+function toast(message, type = "ok") {
+  if (!els.toastHost) return;
+  while (els.toastHost.children.length >= 4) {
+    els.toastHost.firstElementChild.remove();
+  }
+  const item = document.createElement("div");
+  item.className = `toast ${type}`;
+  const msg = document.createElement("div");
+  msg.className = "toast-msg";
+  msg.textContent = message;
+  const close = document.createElement("button");
+  close.className = "toast-close";
+  close.type = "button";
+  close.setAttribute("aria-label", "关闭提示");
+  close.textContent = "×";
+  close.addEventListener("click", () => dismissToast(item));
+  item.append(msg, close);
+  els.toastHost.appendChild(item);
+  window.setTimeout(() => dismissToast(item), 4200);
 }
 
 function log(label, payload) {
@@ -99,19 +151,53 @@ async function api(path, body = null) {
     const response = await fetch(path, options);
     const payload = await response.json();
     if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
-    els.connectionStatus.textContent = "已连接";
+    connectionState = "ok";
+    refreshCountdown = AUTO_REFRESH_SECONDS;
+    renderConnectionPill();
     return payload;
   } catch (error) {
-    els.connectionStatus.textContent = "错误";
+    connectionState = "error";
+    renderConnectionPill();
     log("错误", { message: error.message });
+    toast(`操作失败：${error.message}`, "error");
     throw error;
   } finally {
     setBusy(false);
   }
 }
 
+function renderConnectionPill() {
+  const el = els.connectionStatus;
+  if (!el) return;
+  if (connectionState === "ok") {
+    el.className = "status-pill ok";
+    el.textContent = refreshCountdown > 0 ? `已连接 · ${refreshCountdown}s` : "已连接";
+    el.title = "每 15 秒自动刷新一次状态";
+  } else if (connectionState === "error") {
+    el.className = "status-pill error";
+    el.textContent = "连接异常";
+    el.title = "无法连接本地 paper_server，请确认服务已启动";
+  } else {
+    el.className = "status-pill";
+    el.textContent = "连接中";
+    el.title = "";
+  }
+}
+
+function bindLoading(button, handler) {
+  if (!button) return;
+  button.addEventListener("click", (event) => {
+    button.classList.add("is-loading");
+    Promise.resolve()
+      .then(() => handler(event))
+      .catch(() => {})
+      .finally(() => button.classList.remove("is-loading"));
+  });
+}
+
 function setBusy(busy) {
   [
+    els.primaryActionBtn,
     els.initBtn,
     els.proposeBtn,
     els.scanBtn,
@@ -129,7 +215,7 @@ function setBusy(busy) {
     els.exportStateBtn,
     els.backupRefreshBtn,
   ].forEach((button) => {
-    button.disabled = busy;
+    if (button) button.disabled = busy;
   });
 }
 
@@ -157,7 +243,7 @@ function renderDataLine(status) {
   const age = Number.isFinite(Number(status.market_age_seconds))
     ? `${fmt(status.market_age_seconds, 1)} 秒`
     : "--";
-  const tickText = status.last_tick_at ? fmtTime(status.last_tick_at) : "尚未 tick";
+  const tickText = status.last_tick_at ? fmtTime(status.last_tick_at) : "尚未刷新";
   const actionMap = {
     processed: "已处理新 K 线",
     already_processed: "同一 K 线已跳过重复成交",
@@ -173,7 +259,7 @@ function renderDataLine(status) {
   const autoText = auto.halted_at
     ? `自动已熔断，${autoMode}`
     : (auto.running ? `自动运行中，${autoMode}，每 ${fmt(auto.interval_seconds, 0)} 秒` : "自动未启动");
-  els.dataStatusText.textContent = `行情状态：${marketText}，延迟 ${age}；上次 Tick：${tickText}；账本动作：${actionText}；${autoText}`;
+  els.dataStatusText.textContent = `行情：${marketText}（延迟 ${age}）· 上次刷新：${tickText} · 账本：${actionText} · ${autoText}`;
 }
 
 function renderPauseStatus(status) {
@@ -183,7 +269,7 @@ function renderPauseStatus(status) {
     els.pauseStatusText.className = "warning";
     return;
   }
-  els.pauseStatusText.textContent = "可生成";
+  els.pauseStatusText.textContent = "可生成新计划";
   els.pauseStatusText.className = "positive";
 }
 
@@ -201,8 +287,10 @@ function renderAutoStatus(autoTick) {
   const consecutiveText = `连续错误 ${auto.consecutive_error_count || 0}/${auto.max_consecutive_errors || 3}`;
   const errorText = auto.last_error ? `；最近错误：${auto.last_error}` : "";
   const haltText = auto.halt_reason ? `；熔断：${auto.halt_reason}` : "";
-  els.autoStatusText.textContent = `${runningText} · ${modeText} · 间隔 ${intervalText} · 成功 ${auto.tick_count || 0} 次 · 错误 ${auto.error_count || 0} 次 · ${consecutiveText} · 上次 ${lastTickText}${errorText}${haltText}`;
-  els.autoStatusText.className = auto.halted_at ? "warning" : "";
+  const text = `${runningText} · ${modeText} · 间隔 ${intervalText} · 成功 ${auto.tick_count || 0} 次 · 错误 ${auto.error_count || 0} 次 · ${consecutiveText} · 上次 ${lastTickText}${errorText}${haltText}`;
+  els.autoStatusText.textContent = text;
+  els.autoStatusText.className = auto.halted_at ? "summary-meta warning" : "summary-meta";
+  els.autoStatusText.title = text;
 }
 
 function renderPreflight(payload) {
@@ -247,56 +335,246 @@ function renderPreflightChecks(checks) {
     : "尚未运行自检";
 }
 
+function updateStepper(activeStep) {
+  if (!els.stepper) return;
+  els.stepper.querySelectorAll(".step").forEach((stepEl) => {
+    const step = Number(stepEl.dataset.step);
+    stepEl.classList.remove("active", "done");
+    if (step < activeStep) stepEl.classList.add("done");
+    if (step === activeStep) stepEl.classList.add("active");
+  });
+}
+
+function setPrimaryAction(action, label, hint, disabled = false) {
+  primaryAction = action;
+  if (!els.primaryActionBtn) return;
+  els.primaryActionBtn.textContent = label;
+  els.primaryActionBtn.disabled = disabled;
+  if (els.primaryActionHint) els.primaryActionHint.textContent = hint;
+}
+
 function setNextStep(status) {
   const hasPlan = (status.pending_plans || []).length > 0;
   const hasOrders = (status.open_orders || []).length > 0;
   const hasPosition = Boolean(status.position);
   const firstOrder = status.open_orders?.[0];
+  const firstPlan = status.pending_plans?.[0];
+
+  // highlight relevant buttons
+  [els.scanBtn, els.proposeBtn, els.placeBtn, els.tickBtn].forEach((btn) => {
+    if (!btn) return;
+    btn.classList.remove("primary");
+  });
 
   if (status.risk_locked) {
-    els.nextStepTitle.textContent = "今天停止交易";
-    els.nextStepText.textContent = "日内亏损达到风控线，先不要生成新草案。";
+    updateStepper(1);
+    els.nextStepTitle.textContent = "今天已达风控线，先休息";
+    els.nextStepText.textContent = "日内累计亏损已到上限，系统不再生成新计划。可以继续观察持仓，或等下一天再练。";
+    setPrimaryAction("none", "今日风控已锁定", "这是保护机制，不是故障。可到下方「风险 / 事件」查看详情。", true);
     return;
   }
+
   if (status.trading_paused) {
-    els.nextStepTitle.textContent = "新草案已暂停";
-    els.nextStepText.textContent = "暂停期间不生成新草案；已有模拟挂单和持仓仍可继续 tick。";
+    updateStepper(hasPosition || hasOrders ? 3 : 1);
+    els.nextStepTitle.textContent = "新计划已暂停";
+    els.nextStepText.textContent = "你已暂停生成新草案。已有挂单和持仓仍可继续刷新模拟；想继续出计划请点「恢复」。";
+    setPrimaryAction("resume", "恢复生成新计划", "恢复后可以再次扫描或生成草案。");
     return;
   }
+
   if (status.proposal_control?.cooldown_remaining_seconds > 0 && !hasPosition && !hasOrders && !hasPlan) {
-    const minutes = Math.ceil(status.proposal_control.cooldown_remaining_seconds / 60);
-    els.nextStepTitle.textContent = "等待冷却";
-    els.nextStepText.textContent = `草案生成冷却剩余约 ${minutes} 分钟，避免重复请求行情分析。`;
+    const remain = Number(status.proposal_control.cooldown_remaining_seconds);
+    const remainText = remain >= 60
+      ? `约 ${Math.ceil(remain / 60)} 分钟`
+      : `约 ${Math.ceil(remain)} 秒`;
+    const lastReason = status.proposal_control.last_proposal_reason;
+    const lastStatus = status.proposal_control.last_proposal_status;
+    updateStepper(1);
+    els.nextStepTitle.textContent = "请稍等冷却结束";
+    if (lastStatus === "wait") {
+      els.nextStepText.textContent = `上次判断是「观望」${lastReason ? `：${lastReason}` : ""}。短冷却 ${remainText} 后可再扫；观望时不会生成草案，所以无法挂单。`;
+    } else {
+      els.nextStepText.textContent = `草案冷却还剩 ${remainText}。有计划时请先确认或取消；没有计划则等冷却结束后再扫。`;
+    }
+    setPrimaryAction("tick", "先刷新一次行情", "冷却期间可以刷新行情，熟悉价格变化。");
+    els.tickBtn.classList.add("primary");
     return;
   }
-  if (hasPosition || hasOrders) {
-    els.nextStepTitle.textContent = "推进一次模拟";
+
+  if (hasPosition) {
+    updateStepper(4);
+    els.nextStepTitle.textContent = "已有持仓：盯盘并推进模拟";
+    els.nextStepText.textContent = "系统会在刷新时检查止盈/止损。价格不利时可能触发止损，有利时可能分批止盈。";
+    setPrimaryAction("tick", "刷新并检查持仓", "每点一次都会用最新行情推进模拟。");
+    els.tickBtn.classList.add("primary");
+    return;
+  }
+
+  if (hasOrders) {
+    updateStepper(3);
     const distance = firstOrder?.distance_to_market_pct;
-    const distanceText = Number.isFinite(Number(distance)) ? `第一档挂单距现价 ${fmt(distance, 2)}%。` : "";
-    els.nextStepText.textContent = `点击“刷新行情并模拟成交”，检查挂单、止盈止损和权益变化。${distanceText}`;
+    const distanceText = Number.isFinite(Number(distance))
+      ? `第一档挂单距现价约 ${fmt(distance, 2)}%。`
+      : "";
+    els.nextStepTitle.textContent = "挂单等待价格触发";
+    els.nextStepText.textContent = `限价单要等价格走到附近才会成交。${distanceText}反复点刷新，或开启自动运行。若不想等了，可取消挂单。`;
+    setPrimaryAction("tick", "刷新并模拟成交", "价格没到挂单价时不会成交，这是正常的。");
+    els.tickBtn.classList.add("primary");
     return;
   }
+
   if (hasPlan) {
-    els.nextStepTitle.textContent = "确认或等待";
-    els.nextStepText.textContent = "已有做空草案。确认后会变成模拟挂单；不确认就只作为观察。";
+    updateStepper(2);
+    const maxLoss = firstPlan?.max_loss_usdt;
+    const lossText = Number.isFinite(Number(maxLoss)) ? `最大模拟亏损约 ${fmt(maxLoss, 2)} U。` : "";
+    els.nextStepTitle.textContent = "有一份做空计划待确认";
+    els.nextStepText.textContent = `请先看「当前计划」是否合理。${lossText}接受就确认挂单；不接受就取消。`;
+    setPrimaryAction("place", "确认这份模拟挂单", "确认后才会变成限价挂单，不会动真钱。");
+    els.placeBtn.classList.add("primary");
     return;
   }
-  els.nextStepTitle.textContent = "生成草案";
-  els.nextStepText.textContent = "点击“生成做空草案”，系统会用实时行情判断是否值得模拟做空。";
+
+  updateStepper(1);
+  els.nextStepTitle.textContent = "从「扫描一次」开始";
+  els.nextStepText.textContent = "系统会读取 BTC 真实行情，判断现在是否适合模拟做空，并给出入场、止损、止盈计划。";
+  setPrimaryAction("scan", "扫描一次（推荐）", "这是新手最该点的按钮：看行情 + 尝试出计划。");
+  els.scanBtn.classList.add("primary");
+}
+
+function currentStrategyMode() {
+  if (els.modePractice?.checked) return "practice";
+  if (els.strategyModeSelect?.value) return els.strategyModeSelect.value;
+  return "strict";
+}
+
+function setStrategyModeUI(mode) {
+  const value = mode === "practice" ? "practice" : "strict";
+  if (els.modeStrict) els.modeStrict.checked = value === "strict";
+  if (els.modePractice) els.modePractice.checked = value === "practice";
+  if (els.strategyModeSelect) els.strategyModeSelect.value = value;
+  if (els.strategyModeText) {
+    els.strategyModeText.textContent = value === "practice"
+      ? "练习模式 · 放宽出单，计划会标注 practice"
+      : "严格模式 · 条件不够就观望（默认）";
+  }
+}
+
+function renderChecklist(checklist, statusHint = null) {
+  if (!els.checklistView) return;
+  if (!checklist || !Array.isArray(checklist.checks) || !checklist.checks.length) {
+    els.checklistView.className = "checklist-view empty";
+    els.checklistView.textContent = "扫描或生成草案后，这里会显示 4h / 均线 / 支撑 / 压力 差哪一条。";
+    if (els.checklistBadge) els.checklistBadge.textContent = "--";
+    if (els.checklistSummary) {
+      els.checklistSummary.textContent = statusHint || "尚未评估做空条件。";
+    }
+    return;
+  }
+  const passed = checklist.passed_count ?? checklist.checks.filter((c) => c.passed && !c.informational).length;
+  const total = checklist.total_count ?? checklist.checks.filter((c) => !c.informational).length;
+  if (els.checklistBadge) els.checklistBadge.textContent = `${passed}/${total}`;
+  if (els.checklistSummary) {
+    els.checklistSummary.textContent = statusHint
+      || checklist.calibration_note
+      || `已通过 ${passed}/${total} 项核心条件。`;
+  }
+  els.checklistView.className = "checklist-view";
+  els.checklistView.innerHTML = checklist.checks.map((check) => {
+    const kind = check.informational ? "info" : (check.passed ? "pass" : "fail");
+    const mark = check.informational ? "参考" : (check.passed ? "通过" : "未过");
+    return `
+      <article class="checklist-item ${kind}">
+        <strong>${escapeHtml(mark)}</strong>
+        <span>
+          <strong style="color:inherit;display:block;margin-bottom:2px;">${escapeHtml(check.label || check.id || "--")}</strong>
+          ${escapeHtml(check.detail || "")}
+          ${Number.isFinite(Number(check.gap_pct)) ? `<small> · 差距 ${escapeHtml(String(check.gap_pct))}%</small>` : ""}
+        </span>
+      </article>
+    `;
+  }).join("");
+}
+
+function humanizeProposalResult(payload) {
+  const root = payload?.proposal || payload;
+  const status = root?.status || payload?.status || payload?.tick?.status;
+  const reason = root?.reason || payload?.reason || payload?.last_proposal_reason;
+  const checklist = root?.setup_checklist || payload?.setup_checklist;
+  if (checklist) {
+    renderChecklist(
+      checklist,
+      status === "wait"
+        ? `观望：${reason || "条件不足"}`
+        : (status === "placeable" ? "已满足出单路径，可确认挂单。" : null),
+    );
+  }
+
+  if (status === "placeable") {
+    const practice = root?.plan?.practice || root?.practice || payload?.plan?.practice;
+    return practice
+      ? "练习模式已生成可确认草案（含演示单）。请到「当前计划」查看后确认挂单。"
+      : "已生成可确认的做空草案。请到「当前计划」查看，再点确认挂单。";
+  }
+  if (status === "wait") {
+    return `当前不宜做空，未生成草案（因此无法挂单）。原因：${reason || "短线空头确认不足"}。可看「做空条件检查」，或切换练习模式练流程。`;
+  }
+  if (status === "cooldown") {
+    const remain = root?.cooldown_remaining_seconds ?? payload?.cooldown_remaining_seconds;
+    const remainText = Number.isFinite(Number(remain)) ? `约还剩 ${Math.ceil(Number(remain))} 秒。` : "";
+    return `${reason || "草案生成冷却中。"}${remainText}`;
+  }
+  if (status === "paused") return "新草案已暂停，请先恢复。";
+  if (status === "risk_locked") return "今日亏损已达上限，停止生成新计划。";
+  if (status === "skipped" || status === "rejected") {
+    return `暂未生成草案：${reason || "当前行情不满足条件"}`;
+  }
+  if (payload?.status === "placed") return "已确认为模拟挂单。";
+  if (status === "processed") return "已刷新行情并推进模拟。";
+  if (status === "already_processed") return "同一分钟 K 线已处理过，未重复成交。";
+  return null;
 }
 
 function renderStatus(status) {
   latestStatus = status;
-  if (document.activeElement !== els.proposalCooldownInput && status.proposal_control?.cooldown_seconds) {
-    els.proposalCooldownInput.value = String(status.proposal_control.cooldown_seconds);
+  const settings = status.settings || {};
+  const mode = status.strategy_mode || settings.strategy_mode || "strict";
+  if (document.activeElement !== els.modeStrict && document.activeElement !== els.modePractice) {
+    setStrategyModeUI(mode);
+  }
+  if (document.activeElement !== els.proposalCooldownInput) {
+    const cooldown = settings.proposal_cooldown_seconds || status.proposal_control?.configured_cooldown_seconds;
+    if (cooldown) els.proposalCooldownInput.value = String(cooldown);
     els.settingsStatusText.textContent = "设置已同步";
   }
+  if (status.last_setup_checklist) {
+    const last = status.proposal_control || {};
+    const hint = last.last_proposal_status === "wait"
+      ? `上次观望：${last.last_proposal_reason || "条件不足"}`
+      : (last.last_proposal_status === "placeable" ? "上次已生成可挂单草案。" : null);
+    renderChecklist(status.last_setup_checklist, hint);
+  }
   const market = status.market || {};
-  els.marketPriceValue.textContent = market.price ? `${fmt(market.price, 1)}` : "--";
-  els.marketChangeValue.textContent = Number.isFinite(Number(market.change_pct_24h))
-    ? `${fmt(market.change_pct_24h, 2)}%`
+  const price = Number(market.price);
+  const changePct = Number(market.change_pct_24h);
+  els.marketPriceValue.textContent = Number.isFinite(price) ? fmtPrice(price) : "--";
+  els.marketChangeValue.textContent = Number.isFinite(changePct)
+    ? `${changePct >= 0 ? "+" : ""}${fmt(changePct, 2)}%`
     : "--";
-  els.marketChangeValue.className = Number(market.change_pct_24h) < 0 ? "negative" : "positive";
+  els.marketChangeValue.className = changePct < 0 ? "negative" : "positive";
+  if (Number.isFinite(price) && els.topbarPriceValue) {
+    els.topbarPriceValue.textContent = fmtPrice(price);
+    if (lastMarketPrice !== null && price !== lastMarketPrice && els.topbarPrice) {
+      const flashClass = price > lastMarketPrice ? "flash-up" : "flash-down";
+      els.topbarPrice.classList.remove("flash-up", "flash-down");
+      void els.topbarPrice.offsetWidth;
+      els.topbarPrice.classList.add(flashClass);
+    }
+    lastMarketPrice = price;
+  }
+  if (Number.isFinite(changePct) && els.topbarChangeValue) {
+    els.topbarChangeValue.textContent = `${changePct >= 0 ? "+" : ""}${fmt(changePct, 2)}%`;
+    els.topbarChangeValue.className = `change ${changePct < 0 ? "negative" : "positive"}`;
+  }
   els.equityValue.textContent = `${fmt(status.equity)} U`;
   els.dailyPnlValue.textContent = `${fmt(status.daily_realized_pnl)} U`;
   els.dailyPnlValue.className = Number(status.daily_realized_pnl) < 0 ? "negative" : "positive";
@@ -312,10 +590,12 @@ function renderStatus(status) {
   const plans = status.pending_plans || [];
   els.planBadge.textContent = String(plans.length);
   els.plansView.className = plans.length ? "" : "empty";
-  els.plansView.innerHTML = plans.length ? renderSimplePlan(plans[0]) : "暂无草案";
+  els.plansView.innerHTML = plans.length
+    ? renderSimplePlan(plans[0])
+    : "暂无草案。点上方绿色大按钮或「扫描一次」，让系统根据行情生成计划。";
 
   els.positionsView.className = status.position ? "" : "empty";
-  els.positionsView.innerHTML = status.position ? renderPosition(status.position) : "暂无持仓";
+  els.positionsView.innerHTML = status.position ? renderPosition(status.position) : "暂无持仓。挂单成交后会出现在这里。";
   els.ordersView.innerHTML = (status.open_orders || []).map(renderOrder).join("");
   renderPerformance(status.performance || {});
   renderTrades(status.closed_trades || []);
@@ -326,20 +606,24 @@ function renderStatus(status) {
 function renderSimplePlan(plan) {
   const entries = (plan.entries || []).map((entry) => `${entry.price} / ${entry.contracts}张`).join("；");
   const tps = (plan.take_profits || []).map((tp) => fmt(tp.price, 1)).join(" / ");
+  const practiceTag = plan.practice ? " · 练习/演示" : "";
   return `
     <article class="simple-card">
       <div class="headline-row">
-        <strong>做空草案</strong>
-        <span>${plan.plan_id}</span>
+        <strong>做空草案（待你确认）${practiceTag}</strong>
+        <span>${escapeHtml(plan.plan_id)}</span>
       </div>
       <div class="big-risk">最大模拟亏损 ${fmt(plan.max_loss_usdt, 2)} U</div>
       <div class="simple-list">
-        <p><span>入场</span>${entries}</p>
-        <p><span>止损</span>${fmt(plan.stop_loss, 1)}</p>
-        <p><span>止盈</span>${tps}</p>
-        <p><span>保证金</span>${fmt(plan.required_margin_usdt, 2)} U</p>
-        <p><span>理由</span>${plan.reason}</p>
+        <p><span>模式</span>${escapeHtml(plan.strategy_mode || "--")}${plan.practice ? "（放宽）" : ""}</p>
+        <p><span>类型</span>${escapeHtml(plan.setup_type || "--")}</p>
+        <p><span>入场挂单</span>${escapeHtml(entries || "--")}</p>
+        <p><span>止损价</span>${fmt(plan.stop_loss, 1)}</p>
+        <p><span>止盈价</span>${escapeHtml(tps || "--")}</p>
+        <p><span>所需保证金</span>${fmt(plan.required_margin_usdt, 2)} U</p>
+        <p><span>策略理由</span>${escapeHtml(plan.reason || "--")}</p>
       </div>
+      <p class="hint">看完上面几项，若能接受风险，点「确认为模拟挂单」；不想做就点取消。</p>
     </article>
   `;
 }
@@ -348,14 +632,14 @@ function renderPosition(position) {
   return `
     <article class="simple-card">
       <div class="headline-row">
-        <strong>${position.side} 持仓</strong>
-        <span>${position.position_id}</span>
+        <strong>${escapeHtml(position.side)} 持仓中</strong>
+        <span>${escapeHtml(position.position_id)}</span>
       </div>
       <div class="simple-list">
-        <p><span>均价</span>${fmt(position.entry_price, 1)}</p>
-        <p><span>剩余</span>${position.remaining_contracts} 张</p>
-        <p><span>止损</span>${fmt(position.stop_loss, 1)}</p>
-        <p><span>已实现</span>${fmt(position.realized_pnl, 4)} U</p>
+        <p><span>开仓均价</span>${fmt(position.entry_price, 1)}</p>
+        <p><span>剩余张数</span>${escapeHtml(String(position.remaining_contracts))} 张</p>
+        <p><span>止损价</span>${fmt(position.stop_loss, 1)}</p>
+        <p><span>已实现盈亏</span>${fmt(position.realized_pnl, 4)} U</p>
       </div>
     </article>
   `;
@@ -367,9 +651,9 @@ function renderOrder(order) {
     : "--";
   return `
     <article class="order-line">
-      <strong>${order.side}</strong>
+      <strong>${escapeHtml(order.side)}</strong>
       <span>${fmt(order.price, 1)}</span>
-      <span>${order.contracts} 张</span>
+      <span>${escapeHtml(String(order.contracts))} 张</span>
       <span>距现价 ${distance}</span>
     </article>
   `;
@@ -401,7 +685,7 @@ function renderRiskSummary(riskSummary, riskEvents, proposalControl) {
   els.maxLeverageValue.textContent = `${fmt(riskSummary.max_leverage, 0)}x`;
   const controlText = riskSummary.risk_locked
     ? "日损锁定"
-    : (riskSummary.trading_paused ? "手动暂停" : "运行");
+    : (riskSummary.trading_paused ? "手动暂停" : "运行中");
   els.controlStateValue.textContent = controlText;
   els.controlStateValue.className = riskSummary.risk_locked || riskSummary.trading_paused ? "warning" : "positive";
   const cooldownRemaining = Number(proposalControl.cooldown_remaining_seconds || 0);
@@ -419,8 +703,8 @@ function renderRiskEvents(events) {
   els.riskEventsView.innerHTML = events.length
     ? events.slice().reverse().map((event) => `
         <article class="history-line">
-          <strong>${event.event_type || "--"}</strong>
-          <span>${event.reason || "--"}</span>
+          <strong>${escapeHtml(event.event_type || "--")}</strong>
+          <span>${escapeHtml(event.reason || "--")}</span>
           <small>${fmtTime(event.created_at)}</small>
         </article>
       `).join("")
@@ -433,7 +717,7 @@ function renderTrades(trades) {
     ? trades.slice().reverse().map((trade) => `
         <article class="history-line">
           <strong class="${pnlClass(trade.realized_pnl)}">${fmt(trade.realized_pnl, 4)} U</strong>
-          <span>${trade.reason || "--"} · ${trade.contracts} 张 · ${fmt(trade.exit_price, 1)}</span>
+          <span>${escapeHtml(trade.reason || "--")} · ${escapeHtml(String(trade.contracts))} 张 · ${fmt(trade.exit_price, 1)}</span>
           <small>${fmtTime(trade.closed_at)}</small>
         </article>
       `).join("")
@@ -446,7 +730,7 @@ function renderEquitySnapshots(snapshots) {
     ? snapshots.slice(-10).reverse().map((snapshot) => `
         <article class="history-line">
           <strong>${fmt(snapshot.equity, 4)} U</strong>
-          <span>${snapshot.source || "tick"} · 标记价 ${fmt(snapshot.mark_price, 1)} · 未实现 ${fmt(snapshot.unrealized_pnl, 4)} U</span>
+          <span>${escapeHtml(snapshot.source || "tick")} · 标记价 ${fmt(snapshot.mark_price, 1)} · 未实现 ${fmt(snapshot.unrealized_pnl, 4)} U</span>
           <small>${fmtTime(snapshot.created_at)}</small>
         </article>
       `).join("")
@@ -460,12 +744,12 @@ function renderBackups(payload) {
   els.backupsView.innerHTML = backups.length
     ? backups.slice(0, 10).map((backup) => `
         <article class="history-line">
-          <strong>${backup.name || "--"}</strong>
+          <strong>${escapeHtml(backup.name || "--")}</strong>
           <span>${fmt(Number(backup.size_bytes) / 1024, 2)} KB · 保留上限 ${payload.retention_count || "--"} 个</span>
           <small>${fmtTime(backup.modified_at)}</small>
         </article>
       `).join("")
-    : "暂无账本备份";
+    : "暂无账本备份。重置账户时会自动备份。";
 }
 
 function renderEquityCurve(snapshots) {
@@ -488,16 +772,16 @@ function renderEquityCurve(snapshots) {
     }))
     .filter((point) => Number.isFinite(point.equity));
 
-  context.fillStyle = "#20262b";
+  context.fillStyle = "#12151a";
   context.fillRect(0, 0, width, height);
 
   if (points.length < 2) {
     els.equityCurveText.textContent = points.length === 1
       ? `仅 1 个快照：${fmt(points[0].equity, 4)} U`
       : "暂无权益快照";
-    context.fillStyle = "#9aa7b1";
+    context.fillStyle = "#8b96a3";
     context.font = "13px system-ui, sans-serif";
-    context.fillText("需要至少 2 个 tick 快照生成曲线", 18, Math.round(height / 2));
+    context.fillText("需要至少 2 个刷新快照才能画曲线", 18, Math.round(height / 2));
     return;
   }
 
@@ -513,7 +797,7 @@ function renderEquityCurve(snapshots) {
   const yFor = (value) => padding.top + (upper - value) / (upper - lower) * chartHeight;
   const xFor = (index) => padding.left + index / (points.length - 1) * chartWidth;
 
-  context.strokeStyle = "#2d353c";
+  context.strokeStyle = "#262d38";
   context.lineWidth = 1;
   context.beginPath();
   for (let i = 0; i <= 4; i += 1) {
@@ -523,14 +807,28 @@ function renderEquityCurve(snapshots) {
   }
   context.stroke();
 
-  context.fillStyle = "#9aa7b1";
+  context.fillStyle = "#8b96a3";
   context.font = "12px system-ui, sans-serif";
   context.fillText(`${fmt(upper, 2)} U`, 10, padding.top + 4);
   context.fillText(`${fmt(lower, 2)} U`, 10, height - padding.bottom + 4);
 
   const startEquity = points[0].equity;
   const endEquity = points[points.length - 1].equity;
-  const lineColor = endEquity >= startEquity ? "#45c47a" : "#ff6b6b";
+
+  // 起始权益基准虚线：一眼看出当前在水上还是水下
+  const baselineY = yFor(startEquity);
+  context.save();
+  context.setLineDash([5, 5]);
+  context.strokeStyle = "rgba(139, 150, 163, 0.55)";
+  context.beginPath();
+  context.moveTo(padding.left, baselineY);
+  context.lineTo(width - padding.right, baselineY);
+  context.stroke();
+  context.restore();
+  context.fillStyle = "#8b96a3";
+  context.fillText(`起始 ${fmt(startEquity, 2)} U`, padding.left + 4, baselineY - 5);
+
+  const lineColor = endEquity >= startEquity ? "#3fce8a" : "#ff6f6f";
   const gradient = context.createLinearGradient(0, padding.top, 0, height - padding.bottom);
   gradient.addColorStop(0, `${lineColor}44`);
   gradient.addColorStop(1, `${lineColor}05`);
@@ -575,26 +873,14 @@ async function refreshBackups(label = "备份列表") {
   log(label, payload);
 }
 
-els.initBtn.addEventListener("click", async () => {
-  if (!confirm("会重置本地 paper 账本，确认继续？")) return;
-  const payload = await api("/api/init", { balance: Number(els.balanceInput.value || 500) });
-  log("初始化", payload);
-  await refreshStatus("初始化后状态");
-  await refreshBackups("初始化后备份");
-});
+function toastTypeForProposal(payload) {
+  const status = payload?.proposal?.status || payload?.status;
+  if (status === "placeable") return "ok";
+  if (status === "cooldown" || status === "wait" || status === "paused" || status === "risk_locked") return "warn";
+  return "warn";
+}
 
-els.proposeBtn.addEventListener("click", async () => {
-  const payload = await api("/api/propose", {
-    symbol: "BTCUSDT",
-    side: "short",
-    risk_pct: Number(els.riskInput.value),
-    leverage: Number(els.leverageInput.value),
-  });
-  log("生成草案", payload);
-  await refreshStatus("草案后状态");
-});
-
-els.scanBtn.addEventListener("click", async () => {
+async function runScan() {
   const payload = await api("/api/scan", {
     symbol: "BTCUSDT",
     side: "short",
@@ -602,60 +888,118 @@ els.scanBtn.addEventListener("click", async () => {
     leverage: Number(els.leverageInput.value),
   });
   log("扫描一次", payload);
+  const msg = humanizeProposalResult(payload) || "扫描完成";
+  toast(msg, toastTypeForProposal(payload));
   await refreshStatus("扫描后状态");
-});
+}
 
-els.placeBtn.addEventListener("click", async () => {
+async function runPropose() {
+  const payload = await api("/api/propose", {
+    symbol: "BTCUSDT",
+    side: "short",
+    risk_pct: Number(els.riskInput.value),
+    leverage: Number(els.leverageInput.value),
+  });
+  log("生成草案", payload);
+  const msg = humanizeProposalResult(payload) || "草案请求完成";
+  toast(msg, toastTypeForProposal(payload));
+  await refreshStatus("草案后状态");
+}
+
+async function runPlace() {
   const plan = latestStatus?.pending_plans?.[0];
   if (!plan) {
     log("确认挂单", { ok: false, error: "没有待确认草案" });
+    const last = latestStatus?.proposal_control || {};
+    if (last.last_proposal_status === "wait") {
+      toast(`无法挂单：上次是「观望」，没有生成计划。原因：${last.last_proposal_reason || "行情不满足做空条件"}`, "warn");
+    } else {
+      toast("当前没有待确认草案。只有扫描结果为「可挂单」时才能确认挂单。", "warn");
+    }
     return;
   }
   const payload = await api("/api/place", { plan_id: plan.plan_id });
   log("确认挂单", payload);
+  toast("已确认模拟挂单，接下来等价格触发或点刷新。", "ok");
   await refreshStatus("挂单后状态");
-});
+}
 
-els.tickBtn.addEventListener("click", async () => {
+async function runTick() {
   const payload = await api("/api/tick", {});
   log("Tick", payload);
+  const msg = humanizeProposalResult(payload) || "已刷新行情";
+  toast(msg, "ok");
   await refreshStatus("Tick 后状态");
+}
+
+async function runResume() {
+  const payload = await api("/api/resume", { reason: "manual_resume_from_ui" });
+  log("恢复新草案", payload);
+  toast("已恢复，可以继续生成新计划。", "ok");
+  await refreshStatus("恢复后状态");
+}
+
+async function runPrimaryAction() {
+  if (primaryAction === "scan") return runScan();
+  if (primaryAction === "propose") return runPropose();
+  if (primaryAction === "place") return runPlace();
+  if (primaryAction === "tick") return runTick();
+  if (primaryAction === "resume") return runResume();
+  toast("当前没有可执行的下一步。", "warn");
+}
+
+bindLoading(els.primaryActionBtn, () => runPrimaryAction());
+
+bindLoading(els.initBtn, async () => {
+  if (!confirm("会重置本地模拟账本并重新开 500U（或你设置的金额）。旧账本会自动备份。确认继续？")) return;
+  const payload = await api("/api/init", { balance: Number(els.balanceInput.value || 500) });
+  log("初始化", payload);
+  toast("模拟账户已重置。", "ok");
+  await refreshStatus("初始化后状态");
+  await refreshBackups("初始化后备份");
 });
 
-els.cancelBtn.addEventListener("click", async () => {
+bindLoading(els.proposeBtn, () => runPropose());
+bindLoading(els.scanBtn, () => runScan());
+bindLoading(els.placeBtn, () => runPlace());
+bindLoading(els.tickBtn, () => runTick());
+
+bindLoading(els.cancelBtn, async () => {
   const hasPlan = latestStatus?.pending_plans?.length > 0;
   const hasOrders = latestStatus?.open_orders?.length > 0;
   if (!hasPlan && !hasOrders) {
     log("取消", { ok: false, error: "当前没有可取消的草案或挂单" });
+    toast("当前没有可取消的草案或挂单。", "warn");
     return;
   }
   if (!confirm("确认取消当前所有待确认草案和开放模拟挂单？")) return;
   const payload = await api("/api/cancel", { all: true });
   log("取消", payload);
+  toast("已取消草案/挂单。", "ok");
   await refreshStatus("取消后状态");
 });
 
-els.pauseBtn.addEventListener("click", async () => {
+bindLoading(els.pauseBtn, async () => {
   const payload = await api("/api/pause", { reason: "manual_pause_from_ui" });
   log("暂停新草案", payload);
+  toast("已暂停生成新草案。", "warn");
   await refreshStatus("暂停后状态");
 });
 
-els.resumeBtn.addEventListener("click", async () => {
-  const payload = await api("/api/resume", { reason: "manual_resume_from_ui" });
-  log("恢复新草案", payload);
-  await refreshStatus("恢复后状态");
-});
+bindLoading(els.resumeBtn, () => runResume());
 
-els.preflightBtn.addEventListener("click", async () => {
+bindLoading(els.preflightBtn, async () => {
   const payload = await api("/api/preflight", {
     mode: els.autoModeInput.value || "tick",
   });
   renderPreflight(payload);
   log("运行前自检", payload);
+  if (payload.status === "pass") toast("自检通过，可以启动自动运行。", "ok");
+  else if (payload.status === "warn") toast("自检有警告，请查看详情后再决定。", "warn");
+  else toast("自检未通过，请先处理失败项。", "error");
 });
 
-els.autoStartBtn.addEventListener("click", async () => {
+bindLoading(els.autoStartBtn, async () => {
   const payload = await api("/api/auto/start", {
     mode: els.autoModeInput.value || "tick",
     interval_seconds: Number(els.autoIntervalInput.value || 60),
@@ -667,33 +1011,66 @@ els.autoStartBtn.addEventListener("click", async () => {
   });
   if (payload.preflight) renderPreflight(payload.preflight);
   log("启动自动运行", payload);
+  toast(`自动运行已启动（${els.autoModeInput.value || "tick"}）。`, "ok");
   await refreshStatus("自动运行状态");
 });
 
-els.autoStopBtn.addEventListener("click", async () => {
+bindLoading(els.autoStopBtn, async () => {
   const payload = await api("/api/auto/stop", {});
   log("停止自动运行", payload);
+  toast("自动运行已停止。", "ok");
   await refreshStatus("自动运行状态");
 });
 
-els.autoResetBtn.addEventListener("click", async () => {
+bindLoading(els.autoResetBtn, async () => {
   const payload = await api("/api/auto/reset", {});
   log("重置自动熔断", payload);
+  toast("熔断状态已重置，可重新启动自动运行。", "ok");
   await refreshStatus("重置后状态");
 });
 
-els.saveSettingsBtn.addEventListener("click", async () => {
+async function saveStrategySettings(partial = {}) {
   const payload = await api("/api/settings", {
-    proposal_cooldown_seconds: Number(els.proposalCooldownInput.value || 900),
+    proposal_cooldown_seconds: Number(els.proposalCooldownInput?.value || 180),
+    strategy_mode: partial.strategy_mode || currentStrategyMode(),
   });
   els.settingsStatusText.textContent = payload.updated ? "设置已保存" : "设置未变化";
+  if (payload.settings?.strategy_mode) setStrategyModeUI(payload.settings.strategy_mode);
   log("保存设置", payload);
+  return payload;
+}
+
+bindLoading(els.saveSettingsBtn, async () => {
+  const payload = await saveStrategySettings();
+  toast(payload.updated ? "设置已保存。" : "设置没有变化。", "ok");
   await refreshStatus("设置后状态");
 });
 
-els.refreshBtn.addEventListener("click", () => refreshStatus());
-els.backupRefreshBtn.addEventListener("click", () => refreshBackups());
-els.exportStateBtn.addEventListener("click", async () => {
+async function onStrategyModeChange(mode) {
+  setStrategyModeUI(mode);
+  try {
+    const payload = await saveStrategySettings({ strategy_mode: mode });
+    toast(mode === "practice" ? "已切换到练习模式。" : "已切换到严格模式。", "ok");
+    log("切换策略模式", payload);
+    await refreshStatus("模式切换后");
+  } catch (_error) {
+    // toast already from api()
+  }
+}
+
+els.modeStrict?.addEventListener("change", () => {
+  if (els.modeStrict.checked) onStrategyModeChange("strict");
+});
+els.modePractice?.addEventListener("change", () => {
+  if (els.modePractice.checked) onStrategyModeChange("practice");
+});
+els.strategyModeSelect?.addEventListener("change", () => {
+  onStrategyModeChange(els.strategyModeSelect.value || "strict");
+});
+
+bindLoading(els.refreshBtn, () => refreshStatus());
+bindLoading(els.backupRefreshBtn, () => refreshBackups());
+bindLoading(els.exportStateBtn, async () => {
   const payload = await api("/api/export/state");
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -706,16 +1083,33 @@ els.exportStateBtn.addEventListener("click", async () => {
   anchor.remove();
   URL.revokeObjectURL(url);
   log("导出账本", { ok: true, generated_at: payload.generated_at, snapshots: payload.ledger?.equity_snapshots?.length || 0 });
+  toast("账本已导出到下载目录。", "ok");
 });
 els.clearLogBtn.addEventListener("click", () => {
   els.logView.textContent = "";
 });
 
-refreshStatus("启动状态").catch(() => {});
+renderConnectionPill();
+refreshStatus("启动状态").catch(() => {
+  toast("无法连接本地服务。请确认 paper_server 已启动。", "error");
+});
 refreshBackups("启动备份列表").catch(() => {});
 window.addEventListener("resize", () => {
   if (latestStatus) renderEquityCurve(latestStatus.equity_snapshots || []);
 });
+
+// 每秒心跳：倒计时到 0 自动刷新；标签页隐藏时暂停，回来立即补一次
 setInterval(() => {
-  refreshStatus("自动刷新").catch(() => {});
-}, 15000);
+  if (document.hidden || connectionState !== "ok") return;
+  refreshCountdown = Math.max(0, refreshCountdown - 1);
+  renderConnectionPill();
+  if (refreshCountdown === 0) {
+    refreshStatus("自动刷新").catch(() => {});
+  }
+}, 1000);
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && connectionState === "ok" && refreshCountdown < AUTO_REFRESH_SECONDS - 2) {
+    refreshStatus("回到前台刷新").catch(() => {});
+  }
+});
