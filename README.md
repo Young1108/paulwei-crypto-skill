@@ -326,7 +326,9 @@ PAULWEI_MARKET_PROXY_MODE=system PAULWEI_MARKET_HTTP_CLIENT=urllib python3 scrip
 python3 -m unittest discover -s tests -q
 ```
 
-77 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析、CLI 全链路等。
+78 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、CLI 全链路等。
+
+> 提交与开发约定（commit 规范、模块边界、新增策略步骤）见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ---
 
