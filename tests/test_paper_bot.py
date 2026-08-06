@@ -352,6 +352,29 @@ class PaperBotUnitTest(unittest.TestCase):
             finally:
                 os.environ.pop("PAPER_BOT_KLINE_FIXTURE", None)
 
+    def test_klines_fixture_mode_skips_cache(self):
+        # 连续用两个不同 fixture 调用同一周期：第二次必须返回新 fixture 数据，
+        # 证明 fixture 模式不读 TTL 缓存（防止测试间污染）。
+        fixture_a = {"time": [1700000000], "open": [100.0], "close": [101.0],
+                     "high": [102.0], "low": [99.0], "vol": [10.0]}
+        fixture_b = {"time": [1800000000], "open": [200.0], "close": [201.0],
+                     "high": [202.0], "low": [199.0], "vol": [20.0]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path_a = Path(tmp) / "a.json"
+            path_b = Path(tmp) / "b.json"
+            path_a.write_text(json.dumps(fixture_a), encoding="utf-8")
+            path_b.write_text(json.dumps(fixture_b), encoding="utf-8")
+            os.environ["PAPER_BOT_KLINE_FIXTURE"] = str(path_a)
+            try:
+                first = paper_bot.mexc_klines("Min60", 120)
+                os.environ["PAPER_BOT_KLINE_FIXTURE"] = str(path_b)
+                second = paper_bot.mexc_klines("Min60", 120)
+            finally:
+                os.environ.pop("PAPER_BOT_KLINE_FIXTURE", None)
+        self.assertEqual(first["candles"][0]["open"], 100.0)
+        self.assertEqual(second["candles"][0]["open"], 200.0)
+        self.assertNotEqual(first["candles"][0]["time"], second["candles"][0]["time"])
+
     def test_funding_placeable_when_overheated_and_price_under_pressure(self):
         analysis = self._strategy_analysis(**{"price.current": 77600.0})
         setup = paper_bot.choose_short_setup(analysis, mode="funding")

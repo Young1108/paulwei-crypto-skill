@@ -27,31 +27,58 @@
     <div class="toast-host" id="toastHost" aria-live="polite"></div>
 
     <main class="shell">
-      <section class="summary-grid">
-        <article class="metric market-metric">
-          <span>BTC 实时价</span>
-          <strong id="marketPriceValue">--</strong>
-        </article>
-        <article class="metric">
-          <span>24h 涨跌</span>
-          <strong id="marketChangeValue">--</strong>
-        </article>
-        <article class="metric">
-          <span>账户权益</span>
-          <strong id="equityValue">--</strong>
-        </article>
-        <article class="metric">
-          <span>今日盈亏</span>
-          <strong id="dailyPnlValue">--</strong>
-        </article>
-        <article class="metric">
-          <span>最大回撤</span>
-          <strong id="drawdownValue">--</strong>
-        </article>
-        <article class="metric">
-          <span>风控状态</span>
-          <strong id="riskValue">--</strong>
-        </article>
+      <section class="panel terminal" id="terminalPanel">
+        <div class="terminal-chart">
+          <div class="section-head">
+            <h2>实时 K 线</h2>
+            <div class="section-actions">
+              <div class="interval-switch" id="intervalSwitch">
+                <button type="button" data-interval="Min1">1分</button>
+                <button type="button" data-interval="Min5">5分</button>
+                <button type="button" data-interval="Min60" class="active">1时</button>
+                <button type="button" data-interval="Hour4">4时</button>
+                <button type="button" data-interval="Day1">日</button>
+              </div>
+            </div>
+          </div>
+          <div class="kline-body">
+            <canvas id="klineCanvas" width="960" height="400"></canvas>
+            <div class="kline-legend">
+              <span><i class="dot dot-ma7"></i>MA7</span>
+              <span><i class="dot dot-ma14"></i>MA14</span>
+              <span><i class="dot dot-order"></i>挂单</span>
+              <span><i class="dot dot-stop"></i>止损</span>
+              <span><i class="dot dot-tp"></i>止盈</span>
+              <span class="kline-meta" id="klineMeta">--</span>
+            </div>
+          </div>
+        </div>
+        <aside class="terminal-side">
+          <div class="side-price">
+            <span class="side-label">BTC 实时价</span>
+            <strong id="marketPriceValue">--</strong>
+            <span id="marketChangeValue">--</span>
+          </div>
+          <div class="side-divider"></div>
+          <div class="side-metric">
+            <span>账户权益</span>
+            <strong id="equityValue">--</strong>
+          </div>
+          <div class="side-metric">
+            <span>今日盈亏</span>
+            <strong id="dailyPnlValue">--</strong>
+          </div>
+          <div class="side-metric">
+            <span>最大回撤</span>
+            <strong id="drawdownValue">--</strong>
+          </div>
+          <div class="side-metric">
+            <span>风控状态</span>
+            <strong id="riskValue">--</strong>
+          </div>
+          <div class="side-divider"></div>
+          <p class="side-note">价格每 15 秒自动刷新 · 纯模拟盘</p>
+        </aside>
       </section>
 
       <section class="panel focus">
@@ -289,32 +316,6 @@
             </div>
           </div>
         </details>
-      </section>
-
-      <section class="panel" id="klinePanel">
-        <div class="section-head">
-          <h2>实时 K 线</h2>
-          <div class="section-actions">
-            <div class="interval-switch" id="intervalSwitch">
-              <button type="button" data-interval="Min1">1分</button>
-              <button type="button" data-interval="Min5">5分</button>
-              <button type="button" data-interval="Min60" class="active">1时</button>
-              <button type="button" data-interval="Hour4">4时</button>
-              <button type="button" data-interval="Day1">日</button>
-            </div>
-          </div>
-        </div>
-        <div class="kline-body">
-          <canvas id="klineCanvas" width="960" height="380"></canvas>
-          <div class="kline-legend">
-            <span><i class="dot dot-ma7"></i>MA7</span>
-            <span><i class="dot dot-ma14"></i>MA14</span>
-            <span><i class="dot dot-order"></i>挂单</span>
-            <span><i class="dot dot-stop"></i>止损</span>
-            <span><i class="dot dot-tp"></i>止盈</span>
-            <span class="kline-meta" id="klineMeta">--</span>
-          </div>
-        </div>
       </section>
 
       <div class="duo-grid">

@@ -1076,15 +1076,21 @@ function renderKlineChart() {
   }
 }
 
-async function fetchKlines() {
+let klineRequestSeq = 0;
+
+async function fetchKlines(showLoading = false) {
   // 静默拉取：不经过 api()，避免每次刷新闪禁操作按钮
+  const seq = ++klineRequestSeq;
+  if (showLoading && els.klineMeta) els.klineMeta.textContent = "加载中…";
   try {
     const response = await fetch(`/api/klines?interval=${klineState.interval}&limit=120`);
     const payload = await response.json();
     if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
+    if (seq !== klineRequestSeq) return; // 过期响应（用户又切了周期）直接丢弃
     klineState.candles = payload.candles || [];
     renderKlineChart();
   } catch (error) {
+    if (seq !== klineRequestSeq) return;
     if (els.klineMeta) els.klineMeta.textContent = "K 线加载失败";
     log("K线加载失败", { message: error.message });
   }
@@ -1095,7 +1101,9 @@ els.intervalSwitch?.querySelectorAll("button").forEach((btn) => {
     els.intervalSwitch.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     klineState.interval = btn.dataset.interval;
-    fetchKlines();
+    // 即时反馈：先亮起按钮 + 立即用现有数据重绘（时间轴随周期变化），再异步拉新数据
+    renderKlineChart();
+    fetchKlines(true);
   });
 });
 
@@ -1332,6 +1340,10 @@ refreshStatus("启动状态").catch(() => {
 });
 refreshBackups("启动备份列表").catch(() => {});
 fetchKlines();
+// 预热常用周期（并行静默）：让首次切换任意周期即命中后端缓存，秒开渲染
+["Min1", "Min5", "Hour4", "Day1"].forEach((interval) => {
+  fetch(`/api/klines?interval=${interval}&limit=120`).catch(() => {});
+});
 window.addEventListener("resize", () => {
   if (latestStatus) renderEquityCurve(latestStatus.equity_snapshots || []);
   renderKlineChart();

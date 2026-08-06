@@ -8,6 +8,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from .constants import ANALYZE_SCRIPT, MARKET_STALE_SECONDS, MEXC_API_BASE, MEXC_SYMBOL, PaperBotError
 from .utils import epoch_ms
 
@@ -82,8 +84,16 @@ def latest_mexc_candle():
 
 KLINE_INTERVALS = {"Min1", "Min5", "Min15", "Min30", "Min60", "Hour4", "Day1", "Week1"}
 
-def mexc_klines(interval="Min60", limit=120):
-    """拉取多周期 K 线供前端蜡烛图渲染。返回 OHLCV 数组，时间升序。"""
+# K 线 TTL 缓存：同一周期 15 秒内直接命中，切换周期/自动刷新不再重复请求 MEXC。
+KLINE_CACHE_TTL_SECONDS = 15
+_kline_cache = {}
+_kline_cache_lock = threading.Lock()
+
+def mexc_klines(interval="Min60", limit=120, ttl_seconds=KLINE_CACHE_TTL_SECONDS):
+    """拉取多周期 K 线供前端蜡烛图渲染。返回 OHLCV 数组，时间升序。
+
+    带 TTL 内存缓存（fixture 模式跳过，避免测试间污染）。
+    """
     interval = str(interval or "Min60")
     if interval not in KLINE_INTERVALS:
         raise PaperBotError(f"interval must be one of {sorted(KLINE_INTERVALS)}.")
@@ -93,6 +103,13 @@ def mexc_klines(interval="Min60", limit=120):
         limit = 120
     limit = max(2, min(limit, 500))
     fixture = os.environ.get("PAPER_BOT_KLINE_FIXTURE")
+    cache_key = f"{interval}:{limit}"
+    if not fixture and ttl_seconds > 0:
+        now = time.time()
+        with _kline_cache_lock:
+            cached = _kline_cache.get(cache_key)
+            if cached and now - cached[0] < ttl_seconds:
+                return cached[1]
     if fixture:
         with Path(fixture).open("r", encoding="utf-8") as handle:
             data = json.load(handle)
@@ -114,13 +131,17 @@ def mexc_klines(interval="Min60", limit=120):
         })
     if not candles:
         raise PaperBotError("MEXC kline response is empty.")
-    return {
+    result = {
         "ok": True,
         "symbol": MEXC_SYMBOL,
         "interval": interval,
         "count": len(candles),
         "candles": candles,
     }
+    if not fixture and ttl_seconds > 0:
+        with _kline_cache_lock:
+            _kline_cache[cache_key] = (time.time(), result)
+    return result
 
 def latest_mexc_ticker():
     fixture = os.environ.get("PAPER_BOT_MARKET_FIXTURE")
