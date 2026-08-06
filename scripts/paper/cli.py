@@ -24,6 +24,7 @@ def build_parser():
     settings_parser = subparsers.add_parser("settings")
     settings_parser.add_argument("--proposal-cooldown-seconds", type=int)
     settings_parser.add_argument("--strategy-mode", choices=sorted(STRATEGY_MODES))
+    settings_parser.add_argument("--auto-confirm-orders", choices=["true", "false"])
     settings_parser.add_argument("--state-path")
     settings_parser.set_defaults(func=command_settings)
 

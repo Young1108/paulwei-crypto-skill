@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 import uuid
-from .constants import BACKUP_RETENTION_COUNT, DEFAULT_STATE_PATH, DEFAULT_STRATEGY_MODE, PROPOSE_COOLDOWN_SECONDS, PaperBotError
+from .constants import BACKUP_RETENTION_COUNT, DEFAULT_AUTO_CONFIRM_ORDERS, DEFAULT_STATE_PATH, DEFAULT_STRATEGY_MODE, PROPOSE_COOLDOWN_SECONDS, PaperBotError
 from .utils import utc_now, validate_proposal_cooldown_seconds, validate_strategy_mode
 
 
@@ -34,6 +34,7 @@ def default_settings():
     return {
         "proposal_cooldown_seconds": PROPOSE_COOLDOWN_SECONDS,
         "strategy_mode": DEFAULT_STRATEGY_MODE,
+        "auto_confirm_orders": DEFAULT_AUTO_CONFIRM_ORDERS,
     }
 
 def normalize_settings(raw_settings):
@@ -50,6 +51,12 @@ def normalize_settings(raw_settings):
         settings["strategy_mode"] = validate_strategy_mode(settings.get("strategy_mode"))
     except PaperBotError:
         settings["strategy_mode"] = DEFAULT_STRATEGY_MODE
+    # 布尔设置：接受 JSON 布尔；字符串 "false"/"0"/"no" 也按 False 处理。
+    raw_confirm = settings.get("auto_confirm_orders")
+    if isinstance(raw_confirm, str):
+        settings["auto_confirm_orders"] = raw_confirm.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        settings["auto_confirm_orders"] = bool(raw_confirm)
     return settings
 
 def state_settings(state):

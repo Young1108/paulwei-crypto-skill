@@ -38,7 +38,15 @@ def close_position(state, position, contracts, exit_price, reason):
         "fee": round(fee, 8),
         "realized_pnl": round(net_pnl, 8),
         "reason": reason,
-        "closed_at": utc_now()
+        "closed_at": utc_now(),
+        # 复盘上下文（快照自持仓/计划）：策略、形态、入场理由、条件明细、计划价
+        "strategy_mode": position.get("strategy_mode"),
+        "setup_type": position.get("setup_type"),
+        "plan_reason": position.get("plan_reason"),
+        "setup_checklist": position.get("setup_checklist"),
+        "plan_stop_loss": position.get("stop_loss"),
+        "plan_take_profits": position.get("take_profits"),
+        "opened_at": position.get("opened_at"),
     }
     state.setdefault("closed_trades", []).append(trade)
     return trade
@@ -87,7 +95,12 @@ def fill_entry_order(state, order, candle):
             "take_profits": order["take_profits"],
             "leverage": order["leverage"],
             "fees_paid": 0.0,
-            "realized_pnl": 0.0
+            "realized_pnl": 0.0,
+            # 复盘上下文快照（来自计划），平仓复盘时使用；计划被清理也不丢
+            "strategy_mode": order.get("strategy_mode"),
+            "setup_type": order.get("setup_type"),
+            "plan_reason": order.get("plan_reason"),
+            "setup_checklist": order.get("setup_checklist"),
         }
         state.setdefault("positions", []).append(position)
     return order

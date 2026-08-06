@@ -501,6 +501,66 @@ class PaperBotUnitTest(unittest.TestCase):
         self.assertEqual(summary["profit_factor"], 5.0)
         self.assertEqual(summary["net_pnl_usdt"], 4.5)
 
+    def test_trade_reviews_carry_strategy_context(self):
+        state = paper_bot.initial_state(500)
+        state["closed_trades"].append({
+            "trade_id": "tr_1",
+            "opened_at": "2026-08-06T10:00:00Z",
+            "closed_at": "2026-08-06T12:30:00Z",
+            "strategy_mode": "trend",
+            "setup_type": "trend_pullback_short",
+            "plan_reason": "双均线弱势回抽",
+            "entry_price": 64500.0,
+            "exit_price": 64000.0,
+            "plan_stop_loss": 65000.0,
+            "plan_take_profits": [63500.0],
+            "realized_pnl": 3.5,
+            "reason": "tp_hit",
+            "setup_checklist": {"checks": [{"id": "trend_4h_down", "label": "4h 下降", "passed": True}]},
+        })
+        reviews = paper_bot.trade_reviews(state)
+        self.assertEqual(len(reviews), 1)
+        review = reviews[0]
+        self.assertEqual(review["strategy_mode"], "trend")
+        self.assertEqual(review["setup_type"], "trend_pullback_short")
+        self.assertEqual(review["entry_reason"], "双均线弱势回抽")
+        self.assertEqual(review["held_seconds"], 2 * 3600 + 30 * 60)
+        self.assertTrue(review["checklist"])
+
+    def test_strategy_breakdown_groups_by_mode(self):
+        state = paper_bot.initial_state(500)
+        state["closed_trades"].extend([
+            {"strategy_mode": "trend", "realized_pnl": 3.0},
+            {"strategy_mode": "trend", "realized_pnl": -1.0},
+            {"strategy_mode": "funding", "realized_pnl": 2.0},
+        ])
+        breakdown = paper_bot.strategy_breakdown(state)
+        by_mode = {item["strategy_mode"]: item for item in breakdown}
+        self.assertEqual(by_mode["trend"]["trade_count"], 2)
+        self.assertEqual(by_mode["trend"]["win_rate_pct"], 50.0)
+        self.assertEqual(by_mode["trend"]["net_pnl_usdt"], 2.0)
+        self.assertEqual(by_mode["funding"]["trade_count"], 1)
+        self.assertEqual(by_mode["funding"]["avg_pnl_usdt"], 2.0)
+
+    def test_close_position_stores_review_context(self):
+        state = paper_bot.initial_state(500)
+        position = {
+            "position_id": "pos_1", "plan_id": "plan_1", "opened_at": "2026-08-06T10:00:00Z",
+            "symbol": "BTCUSDT", "side": "short", "entry_price": 64500.0,
+            "original_contracts": 10, "remaining_contracts": 10,
+            "stop_loss": 65000.0, "take_profits": [63500.0], "leverage": 3.0,
+            "fees_paid": 0.0, "realized_pnl": 0.0,
+            "strategy_mode": "combo", "setup_type": "combo_confluence_short",
+            "plan_reason": "多因子共振", "setup_checklist": {"checks": []},
+        }
+        state["positions"].append(position)
+        trade = paper_bot.close_position(state, position, 10, 64000.0, "tp_hit")
+        self.assertEqual(trade["strategy_mode"], "combo")
+        self.assertEqual(trade["setup_type"], "combo_confluence_short")
+        self.assertEqual(trade["plan_reason"], "多因子共振")
+        self.assertEqual(trade["plan_stop_loss"], 65000.0)
+        self.assertEqual(trade["opened_at"], "2026-08-06T10:00:00Z")
+
     def test_risk_summary_reports_daily_remaining_and_risk_caps(self):
         state = paper_bot.initial_state(500)
         state["closed_trades"].append({
@@ -635,6 +695,28 @@ class PaperBotCliTest(unittest.TestCase):
             status = self.run_cli(["status", "--no-market", "--state-path", str(state_path)], env)
             self.assertEqual(status["proposal_control"]["configured_cooldown_seconds"], 120)
             self.assertEqual(status["strategy_mode"], "practice")
+
+    def test_settings_auto_confirm_normalization(self):
+        self.assertTrue(paper_bot.normalize_settings({"auto_confirm_orders": True})["auto_confirm_orders"])
+        self.assertTrue(paper_bot.normalize_settings({"auto_confirm_orders": "true"})["auto_confirm_orders"])
+        self.assertFalse(paper_bot.normalize_settings({"auto_confirm_orders": False})["auto_confirm_orders"])
+        self.assertFalse(paper_bot.normalize_settings({"auto_confirm_orders": "false"})["auto_confirm_orders"])
+        # 安全默认：未设置时为 False
+        self.assertFalse(paper_bot.normalize_settings({})["auto_confirm_orders"])
+
+    def test_settings_command_updates_auto_confirm(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_path = Path(tmpdir) / "paper_state.json"
+            env = os.environ.copy()
+            self.run_cli(["init", "--balance", "500", "--state-path", str(state_path)], env)
+            before = self.run_cli(["settings", "--state-path", str(state_path)], env)
+            self.assertFalse(before["settings"]["auto_confirm_orders"])
+            updated = self.run_cli([
+                "settings", "--auto-confirm-orders", "true",
+                "--state-path", str(state_path),
+            ], env)
+            self.assertTrue(updated["updated"])
+            self.assertTrue(updated["settings"]["auto_confirm_orders"])
 
     def test_preflight_passes_for_initialized_state_without_market(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -59,6 +59,10 @@ MIN_PROPOSE_COOLDOWN_SECONDS = 60
 
 MAX_PROPOSE_COOLDOWN_SECONDS = 60 * 60
 
+# 自动运行是否自动确认挂单（安全默认关闭）：开启后 scan 出单即自动 place，
+# 机器人进入全自动闭环；关闭则仍只生成待确认草案。
+DEFAULT_AUTO_CONFIRM_ORDERS = False
+
 STRATEGY_MODES = {"strict", "practice", "meanrev", "trend", "breakout", "grid", "funding", "volume", "weekly", "combo"}
 
 DEFAULT_STRATEGY_MODE = "strict"

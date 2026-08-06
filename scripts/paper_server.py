@@ -27,6 +27,9 @@ DEFAULT_AUTO_TICK_INTERVAL_SECONDS = 60
 MIN_AUTO_TICK_INTERVAL_SECONDS = 5
 MAX_AUTO_TICK_INTERVAL_SECONDS = 3600
 AUTO_MODES = {"tick", "scan"}
+# 多策略对比（策略实验室）：默认并行的策略子集（独立账本，自动出单+自动挂单）。
+BENCH_DEFAULT_STRATEGIES = ["meanrev", "trend", "breakout", "funding", "combo"]
+BENCH_DEFAULT_INTERVAL_SECONDS = 300
 MAX_AUTO_CONSECUTIVE_ERRORS = 3
 MIN_AUTO_CONSECUTIVE_ERRORS = 1
 MAX_AUTO_CONSECUTIVE_ERRORS_LIMIT = 10
@@ -57,11 +60,22 @@ def backup_index_payload(state_path=None):
     return paper_bot.command_backups(args)
 
 
+# SSE 状态变更通知：任何写操作后置位，/api/events 事件流立即推送最新状态。
+_state_dirty = threading.Event()
+
+
+def notify_state_changed():
+    _state_dirty.set()
+
+
 def run_paper_command(func, args):
     path = paper_bot.state_path_from_args(args)
-    with PAPER_OPERATION_LOCK:
-        with paper_bot.state_file_lock(path):
-            return func(args)
+    try:
+        with PAPER_OPERATION_LOCK:
+            with paper_bot.state_file_lock(path):
+                return func(args)
+    finally:
+        notify_state_changed()
 
 
 def validate_auto_interval(value):
@@ -116,6 +130,29 @@ def failed_preflight_messages(preflight_payload):
     return messages
 
 
+def auto_place_if_placeable(state_path, scan_payload):
+    """全自动闭环核心：scan 产出可挂单草案时自动确认挂单。
+
+    返回 place 结果（标记 auto_confirmed），无草案或已占用时返回 None。
+    调用方需保证在 PAPER_OPERATION_LOCK 上下文内。
+    """
+    proposal = scan_payload.get("proposal", scan_payload) if isinstance(scan_payload, dict) else {}
+    if not isinstance(proposal, dict):
+        return None
+    plan = proposal.get("plan")
+    if proposal.get("status") != "placeable" or not plan or not plan.get("plan_id"):
+        return None
+    place_args = SimpleNamespace(state_path=state_path, plan_id=plan["plan_id"])
+    try:
+        result = paper_bot.command_place(place_args)
+    except paper_bot.PaperBotError:
+        return None
+    result = dict(result or {})
+    result["auto_confirmed"] = True
+    result["status"] = "auto_placed"
+    return result
+
+
 class AutoTickController:
     """本地 paper 自动 tick 控制器，只调用模拟账本，不触达真实交易接口。"""
 
@@ -129,6 +166,7 @@ class AutoTickController:
         self.scan_risk_pct = paper_bot.STANDARD_RISK_PCT
         self.scan_leverage = paper_bot.MAX_LEVERAGE
         self.interval_seconds = float(default_interval)
+        self.auto_confirm = False
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._thread = None
@@ -173,6 +211,7 @@ class AutoTickController:
                 "halt_reason": self.halt_reason,
                 "state_path": self.state_path,
                 "mode": self.mode,
+                "auto_confirm": self.auto_confirm,
                 "scan_symbol": self.scan_symbol,
                 "scan_side": self.scan_side,
                 "scan_risk_pct": self.scan_risk_pct,
@@ -188,6 +227,7 @@ class AutoTickController:
         scan_risk_pct=None,
         scan_leverage=None,
         max_consecutive_errors=None,
+        auto_confirm=None,
     ):
         with self._lock:
             if self.is_running():
@@ -199,6 +239,8 @@ class AutoTickController:
                 self.interval_seconds = float(interval_seconds)
             if mode is not None:
                 self.mode = validate_auto_mode(mode)
+            if auto_confirm is not None:
+                self.auto_confirm = bool(auto_confirm)
             if scan_symbol is not None:
                 self.scan_symbol = paper_bot.normalize_symbol(str(scan_symbol))
             if scan_side is not None:
@@ -223,6 +265,7 @@ class AutoTickController:
             self._thread.start()
             snapshot = self.snapshot()
             snapshot["status"] = "started"
+            notify_state_changed()
             return snapshot
 
     def stop(self):
@@ -242,6 +285,7 @@ class AutoTickController:
             self.stopped_at = paper_bot.utc_now()
             snapshot = self.snapshot()
             snapshot["status"] = "stopped"
+            notify_state_changed()
             return snapshot
 
     def reset_halt(self):
@@ -272,7 +316,14 @@ class AutoTickController:
                     leverage=self.scan_leverage,
                 )
             with PAPER_OPERATION_LOCK:
-                payload = self.scan_func(args) if mode == "scan" else self.tick_func(args)
+                if mode == "scan":
+                    payload = self.scan_func(args)
+                    if self.auto_confirm:
+                        placed = self._auto_place(args, payload)
+                        if placed is not None:
+                            payload = placed
+                else:
+                    payload = self.tick_func(args)
         except Exception as exc:  # noqa: BLE001 - 自动循环必须记录错误并继续运行。
             with self._lock:
                 self.last_tick_at = tick_started_at
@@ -303,7 +354,12 @@ class AutoTickController:
                 or payload.get("proposal", {}).get("status")
                 or payload.get("command", "ok")
             )
+        notify_state_changed()
         return payload
+
+    def _auto_place(self, args, scan_payload):
+        """全自动闭环：scan 产出可挂单草案时自动确认挂单。"""
+        return auto_place_if_placeable(args.state_path, scan_payload)
 
     def _run_loop(self):
         while not self._stop_event.is_set():
@@ -311,7 +367,191 @@ class AutoTickController:
             self._stop_event.wait(self.interval_seconds)
 
 
+class BenchController:
+    """多策略并行对比（策略实验室）：每个策略独立模拟账本，自动 scan + 自动挂单。
+
+    不同策略在独立账户上跑出真实战绩，直接为复盘归因提供对比数据。
+    单策略失败不影响其他策略；运行间隔可配。
+    """
+
+    def __init__(self, default_interval=BENCH_DEFAULT_INTERVAL_SECONDS):
+        self.interval_seconds = float(default_interval)
+        self.strategies = []
+        self.risk_pct = paper_bot.STANDARD_RISK_PCT
+        self.leverage = paper_bot.MAX_LEVERAGE
+        self._lock = threading.RLock()
+        self._stop_event = threading.Event()
+        self._thread = None
+        self.started_at = None
+        self.stopped_at = None
+        self.last_run_at = None
+        self.run_count = 0
+        self.error_count = 0
+        self.per_strategy = {}
+
+    def bench_dir(self):
+        return Path(__file__).resolve().parents[1] / "data" / "bench"
+
+    def strategy_state_path(self, mode):
+        return self.bench_dir() / f"{mode}.json"
+
+    def is_running(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def snapshot(self):
+        with self._lock:
+            return {
+                "running": self.is_running(),
+                "interval_seconds": self.interval_seconds,
+                "strategies": list(self.strategies),
+                "risk_pct": self.risk_pct,
+                "leverage": self.leverage,
+                "started_at": self.started_at,
+                "stopped_at": self.stopped_at,
+                "last_run_at": self.last_run_at,
+                "run_count": self.run_count,
+                "error_count": self.error_count,
+                "results": self._results(),
+            }
+
+    def _results(self):
+        results = []
+        for mode in self.strategies:
+            info = self.per_strategy.get(mode, {})
+            entry = {
+                "strategy_mode": mode,
+                "last_status": info.get("last_status"),
+                "last_reason": info.get("last_reason"),
+                "last_run_at": info.get("last_run_at"),
+                "error": info.get("error"),
+            }
+            path = self.strategy_state_path(mode)
+            try:
+                with paper_bot.state_file_lock(path):
+                    state = paper_bot.load_state(path)
+                perf = paper_bot.performance_summary(state)
+                entry.update({
+                    "equity": state.get("equity"),
+                    "trade_count": perf.get("trade_count", 0),
+                    "win_rate_pct": perf.get("win_rate_pct", 0.0),
+                    "net_pnl_usdt": perf.get("net_pnl_usdt", 0.0),
+                    "realized_pnl_usdt": perf.get("realized_pnl_usdt", 0.0),
+                    "has_position": paper_bot.active_position(state) is not None,
+                    "open_orders": len(paper_bot.active_entry_orders(state)),
+                })
+            except paper_bot.PaperBotError as exc:
+                entry["error"] = entry.get("error") or str(exc)
+            results.append(entry)
+        return results
+
+    def start(self, strategies=None, interval_seconds=None, risk_pct=None, leverage=None):
+        with self._lock:
+            if self.is_running():
+                snapshot = self.snapshot()
+                snapshot["status"] = "already_running"
+                return snapshot
+            if strategies:
+                normalized = []
+                for raw in strategies:
+                    mode = paper_bot.validate_strategy_mode(str(raw))
+                    if mode not in normalized:
+                        normalized.append(mode)
+                self.strategies = normalized
+            if interval_seconds is not None:
+                self.interval_seconds = validate_auto_interval(interval_seconds)
+            if risk_pct is not None:
+                self.risk_pct = float(risk_pct)
+            if leverage is not None:
+                paper_bot.validate_leverage(float(leverage))
+                self.leverage = float(leverage)
+            if not self.strategies:
+                self.strategies = list(BENCH_DEFAULT_STRATEGIES)
+            self.bench_dir().mkdir(parents=True, exist_ok=True)
+            self._stop_event.clear()
+            self.started_at = paper_bot.utc_now()
+            self.stopped_at = None
+            self.error_count = 0
+            self.run_count = 0
+            self.per_strategy = {}
+            self._thread = threading.Thread(target=self._run_loop, name="paper-bench", daemon=True)
+            self._thread.start()
+            snapshot = self.snapshot()
+            snapshot["status"] = "started"
+            notify_state_changed()
+            return snapshot
+
+    def stop(self):
+        with self._lock:
+            thread = self._thread
+            if not thread or not thread.is_alive():
+                self.stopped_at = self.stopped_at or paper_bot.utc_now()
+                snapshot = self.snapshot()
+                snapshot["status"] = "already_stopped"
+                return snapshot
+            self._stop_event.set()
+        thread.join(timeout=2)
+        with self._lock:
+            self.stopped_at = paper_bot.utc_now()
+            snapshot = self.snapshot()
+            snapshot["status"] = "stopped"
+            notify_state_changed()
+            return snapshot
+
+    def _ensure_state(self, mode):
+        path = self.strategy_state_path(mode)
+        if not path.exists():
+            init_args = SimpleNamespace(balance=paper_bot.DEFAULT_BALANCE, state_path=str(path))
+            paper_bot.command_init(init_args)
+        return path
+
+    def _run_strategy_once(self, mode):
+        info = self.per_strategy.setdefault(mode, {})
+        path = self._ensure_state(mode)
+        args = SimpleNamespace(
+            state_path=str(path),
+            symbol=paper_bot.SUPPORTED_SYMBOL,
+            side="short",
+            risk_pct=self.risk_pct,
+            leverage=self.leverage,
+            force=False,
+        )
+        payload = paper_bot.command_scan(args)
+        placed = auto_place_if_placeable(str(path), payload)
+        if placed:
+            info["last_status"] = "auto_placed"
+            info["last_reason"] = "自动确认挂单"
+        else:
+            proposal = payload.get("proposal", {}) if isinstance(payload, dict) else {}
+            info["last_status"] = proposal.get("status") or payload.get("status")
+            info["last_reason"] = proposal.get("reason")
+        info["last_run_at"] = paper_bot.utc_now()
+        info["error"] = None
+        return payload
+
+    def _run_loop(self):
+        while not self._stop_event.is_set():
+            for mode in list(self.strategies):
+                if self._stop_event.is_set():
+                    break
+                path = self.strategy_state_path(mode)
+                try:
+                    with PAPER_OPERATION_LOCK:
+                        with paper_bot.state_file_lock(path):
+                            self._run_strategy_once(mode)
+                    self.run_count += 1
+                except Exception as exc:  # noqa: BLE001 - 单策略失败不影响其他策略
+                    with self._lock:
+                        info = self.per_strategy.setdefault(mode, {})
+                        info["error"] = str(exc)
+                        info["last_run_at"] = paper_bot.utc_now()
+                        self.error_count += 1
+            self.last_run_at = paper_bot.utc_now()
+            notify_state_changed()
+            self._stop_event.wait(self.interval_seconds)
+
+
 AUTO_TICK = AutoTickController()
+BENCH = BenchController()
 
 
 class PaperRequestHandler(BaseHTTPRequestHandler):
@@ -410,7 +650,46 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
             except paper_bot.PaperBotError as exc:
                 self.send_json({"ok": False, "error": str(exc)}, status=400)
             return
+        if parsed.path == "/api/events":
+            self.handle_events()
+            return
+        if parsed.path == "/api/bench/status":
+            self.send_json({"ok": True, "command": "bench/status", "bench": BENCH.snapshot()})
+            return
+        if parsed.path == "/api/reviews":
+            self.handle_api("reviews", {})
+            return
         self.send_static(parsed.path)
+
+    def _status_snapshot(self):
+        args = SimpleNamespace(state_path=self.state_path(), no_market=False)
+        try:
+            with PAPER_OPERATION_LOCK:
+                with paper_bot.state_file_lock(paper_bot.state_path_from_args(args)):
+                    return paper_bot.command_status(args)
+        except paper_bot.PaperBotError:
+            return {"ok": False, "error": "Paper state not initialized."}
+
+    def handle_events(self):
+        """SSE 事件流：状态变更立即推送，2 秒心跳兜底。前端 EventSource 订阅。"""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:%s" % self.server.server_port)
+        self.end_headers()
+        try:
+            while True:
+                _state_dirty.wait(timeout=2.0)
+                _state_dirty.clear()
+                payload = self._status_snapshot()
+                data = json.dumps({"type": "status", "payload": payload}, ensure_ascii=False)
+                self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception:  # noqa: BLE001 - SSE 流断开属正常，静默结束
+            pass
 
     def do_POST(self):
         parsed = urlparse(self.path)
@@ -503,6 +782,7 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
                 args = SimpleNamespace(
                     proposal_cooldown_seconds=payload.get("proposal_cooldown_seconds"),
                     strategy_mode=payload.get("strategy_mode"),
+                    auto_confirm_orders=payload.get("auto_confirm_orders"),
                     state_path=self.state_path(),
                 )
                 self.send_json(run_paper_command(paper_bot.command_settings, args))
@@ -541,6 +821,7 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
                         scan_risk_pct=float(payload.get("risk_pct", paper_bot.STANDARD_RISK_PCT)),
                         scan_leverage=float(payload.get("leverage", paper_bot.MAX_LEVERAGE)),
                         max_consecutive_errors=payload.get("max_consecutive_errors"),
+                        auto_confirm=payload.get("auto_confirm"),
                     )
                 })
                 return
@@ -549,6 +830,36 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
                 return
             if action == "auto/reset":
                 self.send_json({"ok": True, "command": "auto/reset", "auto_tick": AUTO_TICK.reset_halt()})
+                return
+            if action == "bench/start":
+                self.send_json({
+                    "ok": True,
+                    "command": "bench/start",
+                    "bench": BENCH.start(
+                        strategies=payload.get("strategies"),
+                        interval_seconds=payload.get("interval_seconds"),
+                        risk_pct=payload.get("risk_pct"),
+                        leverage=payload.get("leverage"),
+                    ),
+                })
+                return
+            if action == "bench/stop":
+                self.send_json({"ok": True, "command": "bench/stop", "bench": BENCH.stop()})
+                return
+            if action == "reviews":
+                args = SimpleNamespace(state_path=self.state_path())
+
+                def _reviews(args):
+                    path = paper_bot.state_path_from_args(args)
+                    state = paper_bot.load_state(path)
+                    return {
+                        "ok": True,
+                        "command": "reviews",
+                        "reviews": paper_bot.trade_reviews(state),
+                        "strategy_breakdown": paper_bot.strategy_breakdown(state),
+                    }
+
+                self.send_json(run_paper_command(_reviews, args))
                 return
             if action == "auto/status":
                 self.send_json({"ok": True, "command": "auto/status", "auto_tick": AUTO_TICK.snapshot()})

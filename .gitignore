@@ -5,6 +5,7 @@ __pycache__/
 data/paper_state.json
 data/paper_state.json.lock
 data/backups/
+data/bench/
 scripts/data/
 .agents/skills/paulwei-crypto/data/paper_state.json
 

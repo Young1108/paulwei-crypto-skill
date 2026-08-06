@@ -227,7 +227,8 @@
           <div class="collapsible-body">
             <p class="hint">
               开启后按间隔自动刷新。新手建议先手动熟悉三步流程，再开自动。
-              <strong>Scan 模式只生成待确认草案，不会自动下单。</strong>
+              <strong>Scan 模式只生成待确认草案，不会自动下单</strong>；
+              勾选「机器人模式」后，Scan 出单会自动确认挂单，进入全自动闭环。
             </p>
             <div class="manual-guard">
               <div>
@@ -265,6 +266,15 @@
                 <button id="autoStartBtn" type="button">启动自动运行</button>
                 <button id="autoStopBtn" class="ghost" type="button">停止</button>
                 <button id="autoResetBtn" class="ghost" type="button">重置熔断</button>
+              </div>
+              <div class="auto-robot-row">
+                <label class="robot-switch">
+                  <input type="checkbox" id="autoConfirmInput">
+                  <span class="robot-switch-label">机器人模式：Scan 出单后自动确认挂单（全自动闭环）</span>
+                </label>
+                <button id="emergencyStopBtn" class="danger" type="button" title="停止自动运行 + 取消所有草案与挂单">
+                  紧急停止
+                </button>
               </div>
               <div id="preflightChecksView" class="preflight-checks empty">尚未运行自检</div>
             </div>
@@ -390,6 +400,50 @@
             <h3>权益快照</h3>
             <div id="equitySnapshotsView" class="empty">暂无 tick 快照</div>
           </div>
+        </div>
+      </section>
+
+      <section class="panel" id="benchPanel">
+        <div class="section-head">
+          <h2>策略对比（策略实验室）</h2>
+          <div class="section-actions">
+            <span id="benchStatusText" class="summary-meta">未启动</span>
+            <button id="benchStartBtn" type="button">启动对比</button>
+            <button id="benchStopBtn" class="ghost" type="button">停止</button>
+          </div>
+        </div>
+        <div class="bench-controls">
+          <div class="bench-strategies" id="benchStrategyGroup">
+            <label><input type="checkbox" value="meanrev" checked> 均值回归</label>
+            <label><input type="checkbox" value="trend" checked> 趋势跟随</label>
+            <label><input type="checkbox" value="breakout" checked> 突破做空</label>
+            <label><input type="checkbox" value="funding" checked> 资金费率</label>
+            <label><input type="checkbox" value="combo" checked> 多因子共振</label>
+            <label><input type="checkbox" value="strict"> 严格</label>
+            <label><input type="checkbox" value="practice"> 练习</label>
+            <label><input type="checkbox" value="grid"> 网格</label>
+            <label><input type="checkbox" value="volume"> 缩量</label>
+            <label><input type="checkbox" value="weekly"> 周线</label>
+          </div>
+          <label class="inline-field">
+            <span>轮询间隔（秒）</span>
+            <input id="benchIntervalInput" type="number" value="300" min="30" max="3600" step="30">
+          </label>
+          <p class="bench-hint">每个策略用独立模拟账户（500U）自动跑「扫描→自动确认挂单→自动止盈止损」，互不干扰，跑出各策略真实战绩。</p>
+        </div>
+        <div id="benchView" class="empty">尚未启动。勾选策略后点「启动对比」。</div>
+      </section>
+
+      <section class="panel" id="reviewPanel">
+        <div class="section-head">
+          <h2>交易复盘</h2>
+          <span id="reviewCountBadge">0</span>
+        </div>
+        <div class="review-body">
+          <h3>策略归因（哪个策略在赚钱）</h3>
+          <div id="breakdownView" class="empty">暂无已平仓交易</div>
+          <h3>逐笔复盘</h3>
+          <div id="reviewsView" class="empty">暂无已平仓交易</div>
         </div>
       </section>
 

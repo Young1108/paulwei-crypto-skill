@@ -42,6 +42,17 @@ const els = {
   autoMaxErrorInput: document.querySelector("#autoMaxErrorInput"),
   autoStatusText: document.querySelector("#autoStatusText"),
   autoResetBtn: document.querySelector("#autoResetBtn"),
+  autoConfirmInput: document.querySelector("#autoConfirmInput"),
+  emergencyStopBtn: document.querySelector("#emergencyStopBtn"),
+  benchStatusText: document.querySelector("#benchStatusText"),
+  benchView: document.querySelector("#benchView"),
+  benchStartBtn: document.querySelector("#benchStartBtn"),
+  benchStopBtn: document.querySelector("#benchStopBtn"),
+  benchIntervalInput: document.querySelector("#benchIntervalInput"),
+  benchStrategyGroup: document.querySelector("#benchStrategyGroup"),
+  reviewCountBadge: document.querySelector("#reviewCountBadge"),
+  breakdownView: document.querySelector("#breakdownView"),
+  reviewsView: document.querySelector("#reviewsView"),
   refreshBtn: document.querySelector("#refreshBtn"),
   exportStateBtn: document.querySelector("#exportStateBtn"),
   backupRefreshBtn: document.querySelector("#backupRefreshBtn"),
@@ -283,7 +294,9 @@ function renderAutoStatus(autoTick) {
     els.autoMaxErrorInput.value = String(auto.max_consecutive_errors);
   }
   const runningText = auto.halted_at ? "已熔断" : (auto.running ? "运行中" : "已停止");
-  const modeText = auto.mode === "scan" ? "Scan" : "Tick";
+  const modeText = auto.mode === "scan"
+    ? (auto.auto_confirm ? "Scan·自动挂单" : "Scan·只出草案")
+    : "Tick";
   const intervalText = Number.isFinite(Number(auto.interval_seconds))
     ? `${fmt(auto.interval_seconds, 0)} 秒`
     : "--";
@@ -568,6 +581,9 @@ function renderStatus(status) {
     const cooldown = settings.proposal_cooldown_seconds || status.proposal_control?.configured_cooldown_seconds;
     if (cooldown) els.proposalCooldownInput.value = String(cooldown);
     els.settingsStatusText.textContent = "设置已同步";
+  }
+  if (els.autoConfirmInput && document.activeElement !== els.autoConfirmInput) {
+    els.autoConfirmInput.checked = Boolean(settings.auto_confirm_orders);
   }
   if (status.last_setup_checklist) {
     const last = status.proposal_control || {};
@@ -1400,6 +1416,7 @@ bindLoading(els.preflightBtn, async () => {
 });
 
 bindLoading(els.autoStartBtn, async () => {
+  const autoConfirm = Boolean(els.autoConfirmInput?.checked);
   const payload = await api("/api/auto/start", {
     mode: els.autoModeInput.value || "tick",
     interval_seconds: Number(els.autoIntervalInput.value || 60),
@@ -1408,10 +1425,14 @@ bindLoading(els.autoStartBtn, async () => {
     side: "short",
     risk_pct: Number(els.riskInput.value),
     leverage: Number(els.leverageInput.value),
+    auto_confirm: autoConfirm,
   });
   if (payload.preflight) renderPreflight(payload.preflight);
   log("启动自动运行", payload);
-  toast(`自动运行已启动（${els.autoModeInput.value || "tick"}）。`, "ok");
+  const modeText = els.autoModeInput.value === "scan"
+    ? (autoConfirm ? "Scan · 自动确认挂单（全自动闭环）" : "Scan · 只出草案")
+    : "Tick";
+  toast(`自动运行已启动（${modeText}）。`, "ok");
   await refreshStatus("自动运行状态");
 });
 
@@ -1421,6 +1442,186 @@ bindLoading(els.autoStopBtn, async () => {
   toast("自动运行已停止。", "ok");
   await refreshStatus("自动运行状态");
 });
+
+bindLoading(els.emergencyStopBtn, async () => {
+  // 急停：停止自动运行 + 取消所有草案与开放挂单
+  const stop = await api("/api/auto/stop", {});
+  const cancel = await api("/api/cancel", { all: true });
+  log("紧急停止", { stop, cancel });
+  toast("已紧急停止：自动运行停止，草案与挂单已全部取消。", "warn");
+  await refreshStatus("急停后状态");
+});
+
+/* ---------- 策略对比（策略实验室） ---------- */
+
+let lastBenchRefresh = 0;
+
+async function refreshBench() {
+  try {
+    const response = await fetch("/api/bench/status");
+    const payload = await response.json();
+    if (!response.ok || payload.ok === false) return;
+    renderBench(payload.bench || {});
+  } catch (_error) {
+    // 静默：bench 面板失败不影响主流程
+  }
+}
+
+function renderBench(bench) {
+  if (els.benchStatusText) {
+    const text = bench.running
+      ? `运行中 · ${bench.strategies.length} 策略 · 每 ${fmt(bench.interval_seconds, 0)}s · 已跑 ${bench.run_count || 0} 轮`
+      : (bench.started_at ? "已停止" : "未启动");
+    els.benchStatusText.textContent = text;
+    els.benchStatusText.className = bench.running ? "summary-meta positive" : "summary-meta";
+    els.benchStatusText.title = text;
+  }
+  const results = bench.results || [];
+  els.benchView.className = results.length ? "" : "empty";
+  if (!results.length) {
+    els.benchView.textContent = "尚未启动。勾选策略后点「启动对比」。";
+    return;
+  }
+  els.benchView.innerHTML = `
+    <table class="bench-table">
+      <thead><tr>
+        <th>策略</th><th>权益</th><th>交易</th><th>胜率</th><th>净盈亏</th><th>持仓</th><th>上次信号</th>
+      </tr></thead>
+      <tbody>
+        ${results.map((r) => {
+          const pnl = Number(r.net_pnl_usdt);
+          const status = escapeHtml(r.last_status || "--");
+          const reason = r.last_reason ? ` · ${escapeHtml(String(r.last_reason).slice(0, 36))}` : "";
+          return `<tr>
+            <td>${escapeHtml(r.strategy_mode)}${r.error ? ` <span class="warning" title="${escapeHtml(r.error)}">⚠</span>` : ""}</td>
+            <td>${fmt(r.equity, 2)} U</td>
+            <td>${r.trade_count ?? 0}</td>
+            <td>${fmt(r.win_rate_pct, 1)}%</td>
+            <td class="${pnlClass(pnl)}">${pnl >= 0 ? "+" : ""}${fmt(pnl, 2)} U</td>
+            <td>${r.has_position ? "持仓" : (r.open_orders ? `${r.open_orders} 单` : "--")}</td>
+            <td class="bench-signal" title="${escapeHtml(r.last_reason || "")}">${status}${reason}</td>
+          </tr>`;
+        }).join("")}
+      </tbody>
+    </table>`;
+}
+
+bindLoading(els.benchStartBtn, async () => {
+  const strategies = [...els.benchStrategyGroup.querySelectorAll("input:checked")].map((i) => i.value);
+  if (!strategies.length) {
+    toast("至少勾选一个策略。", "warn");
+    return;
+  }
+  const payload = await api("/api/bench/start", {
+    strategies,
+    interval_seconds: Number(els.benchIntervalInput.value || 300),
+  });
+  log("启动策略对比", payload);
+  toast(`策略对比已启动（${strategies.length} 个策略，独立模拟账户）。`, "ok");
+  refreshBench();
+});
+
+bindLoading(els.benchStopBtn, async () => {
+  const payload = await api("/api/bench/stop", {});
+  log("停止策略对比", payload);
+  toast("策略对比已停止。", "ok");
+  refreshBench();
+});
+
+/* ---------- 交易复盘 ---------- */
+
+let lastReviewRefresh = 0;
+
+async function refreshReviews() {
+  try {
+    const response = await fetch("/api/reviews");
+    const payload = await response.json();
+    if (!response.ok || payload.ok === false) return;
+    renderReviews(payload);
+  } catch (_error) {
+    // 静默
+  }
+}
+
+function fmtHeld(seconds) {
+  const value = Number(seconds);
+  if (!Number.isFinite(value) || value < 0) return "--";
+  if (value < 60) return `${value}s`;
+  if (value < 3600) return `${Math.floor(value / 60)}m${value % 60}s`;
+  const hours = Math.floor(value / 3600);
+  const minutes = Math.floor((value % 3600) / 60);
+  return `${hours}h${minutes}m`;
+}
+
+function renderReviewCard(review) {
+  const pnl = Number(review.realized_pnl);
+  const held = fmtHeld(review.held_seconds);
+  let checklistHtml = "";
+  const checklist = review.checklist;
+  if (checklist && Array.isArray(checklist.checks) && checklist.checks.length) {
+    const passed = checklist.checks.filter((c) => c.passed && !c.informational).length;
+    const total = checklist.checks.filter((c) => !c.informational).length;
+    checklistHtml = `
+      <details class="faq">
+        <summary>入场条件（${passed}/${total} 通过）</summary>
+        ${checklist.checks.map((c) => `
+          <p class="${c.passed ? "positive" : "warning"}">
+            ${c.passed ? "✓" : "✗"} ${escapeHtml(c.label || c.id || "")} · ${escapeHtml(c.detail || "")}
+          </p>`).join("")}
+      </details>`;
+  }
+  return `
+    <article class="review-card">
+      <div class="review-head">
+        <strong>${escapeHtml(review.strategy_mode || "--")} · ${escapeHtml(review.setup_type || "--")}</strong>
+        <span class="${pnlClass(pnl)}">${pnl >= 0 ? "+" : ""}${fmt(pnl, 2)} U</span>
+      </div>
+      <div class="review-grid">
+        <p><span>入场</span>${fmt(review.entry_price, 1)}</p>
+        <p><span>出场</span>${fmt(review.exit_price, 1)}</p>
+        <p><span>止损</span>${fmt(review.plan_stop_loss, 1)}</p>
+        <p><span>持仓</span>${held}</p>
+      </div>
+      <p class="review-reason"><span>出场原因</span>${escapeHtml(review.exit_reason || "--")}</p>
+      <p class="review-reason"><span>入场理由</span>${escapeHtml(review.entry_reason || "--")}</p>
+      ${checklistHtml}
+    </article>`;
+}
+
+function renderReviews(payload) {
+  const breakdown = payload.strategy_breakdown || [];
+  const reviews = payload.reviews || [];
+  if (els.reviewCountBadge) els.reviewCountBadge.textContent = String(reviews.length);
+  els.breakdownView.className = breakdown.length ? "" : "empty";
+  els.breakdownView.innerHTML = breakdown.length ? `
+    <table class="bench-table">
+      <thead><tr><th>策略</th><th>交易</th><th>胜率</th><th>净盈亏</th><th>平均盈亏</th></tr></thead>
+      <tbody>
+        ${breakdown.map((b) => {
+          const pnl = Number(b.net_pnl_usdt);
+          return `<tr>
+            <td>${escapeHtml(b.strategy_mode)}</td>
+            <td>${b.trade_count}</td>
+            <td>${fmt(b.win_rate_pct, 1)}%</td>
+            <td class="${pnlClass(pnl)}">${pnl >= 0 ? "+" : ""}${fmt(pnl, 2)} U</td>
+            <td class="${pnlClass(b.avg_pnl_usdt)}">${fmt(b.avg_pnl_usdt, 2)} U</td>
+          </tr>`;
+        }).join("")}
+      </tbody>
+    </table>` : "暂无已平仓交易";
+  els.reviewsView.className = reviews.length ? "review-list" : "empty";
+  els.reviewsView.innerHTML = reviews.length
+    ? reviews.map(renderReviewCard).join("")
+    : "暂无已平仓交易";
+}
+
+function maybeRefreshReviews() {
+  const now = Date.now();
+  if (now - lastReviewRefresh >= 30000) {
+    lastReviewRefresh = now;
+    refreshReviews();
+  }
+}
 
 bindLoading(els.autoResetBtn, async () => {
   const payload = await api("/api/auto/reset", {});
@@ -1444,6 +1645,16 @@ bindLoading(els.saveSettingsBtn, async () => {
   const payload = await saveStrategySettings();
   toast(payload.updated ? "设置已保存。" : "设置没有变化。", "ok");
   await refreshStatus("设置后状态");
+});
+
+els.autoConfirmInput?.addEventListener("change", async () => {
+  try {
+    const payload = await api("/api/settings", { auto_confirm_orders: els.autoConfirmInput.checked });
+    log("保存机器人模式", payload);
+    toast(els.autoConfirmInput.checked ? "已开启机器人模式：Scan 出单将自动确认挂单。" : "已关闭机器人模式。", els.autoConfirmInput.checked ? "warn" : "ok");
+  } catch (_error) {
+    // toast already from api()
+  }
 });
 
 async function onStrategyModeChange(mode) {
@@ -1494,6 +1705,8 @@ refreshStatus("启动状态").catch(() => {
 });
 refreshBackups("启动备份列表").catch(() => {});
 fetchKlines();
+refreshBench();
+refreshReviews();
 // 预热常用周期（并行静默）：让首次切换任意周期即命中后端缓存，秒开渲染
 ["Min1", "Min5", "Hour4", "Day1"].forEach((interval) => {
   fetch(`/api/klines?interval=${interval}&limit=120`).catch(() => {});
@@ -1503,7 +1716,55 @@ window.addEventListener("resize", () => {
   renderKlineChart();
 });
 
-// 每秒心跳：倒计时到 0 自动刷新；标签页隐藏时暂停，回来立即补一次
+// SSE 实时推送：状态变更秒级到达；断线后由下方 15s 心跳轮询自动兜底
+let lastKlineRefresh = 0;
+
+function maybeRefreshKlines() {
+  const now = Date.now();
+  if (now - lastKlineRefresh >= 15000) {
+    lastKlineRefresh = now;
+    fetchKlines();
+  }
+}
+
+function maybeRefreshBench() {
+  const now = Date.now();
+  if (now - lastBenchRefresh >= 30000) {
+    lastBenchRefresh = now;
+    refreshBench();
+  }
+}
+
+function onSseStatus(payload) {
+  connectionState = "ok";
+  renderStatus(payload);
+  renderConnectionPill();
+  refreshCountdown = AUTO_REFRESH_SECONDS; // 推迟轮询兜底；SSE 断开会自然归零触发
+  maybeRefreshKlines();
+  maybeRefreshBench();
+  maybeRefreshReviews();
+}
+
+if (window.EventSource) {
+  const sse = new EventSource("/api/events");
+  sse.onmessage = (event) => {
+    try {
+      const message = JSON.parse(event.data);
+      if (message.type === "status" && message.payload) onSseStatus(message.payload);
+    } catch (_error) {
+      // 忽略坏消息
+    }
+  };
+  sse.onerror = () => {
+    // 不重置 countdown：让 15s 轮询接管；EventSource 自动重连
+    if (els.connectionStatus && connectionState !== "error") {
+      els.connectionStatus.textContent = "SSE 重连中 · 轮询兜底";
+      els.connectionStatus.className = "status-pill";
+    }
+  };
+}
+
+// 每秒心跳：倒计时到 0 自动刷新（SSE 断线时的兜底）；标签页隐藏时暂停，回来立即补一次
 setInterval(() => {
   if (document.hidden || connectionState !== "ok") return;
   refreshCountdown = Math.max(0, refreshCountdown - 1);

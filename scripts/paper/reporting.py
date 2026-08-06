@@ -1,10 +1,67 @@
-"""绩效与状态报表：绩效统计、风控摘要、状态载荷。"""
+"""绩效与状态报表：绩效统计、风控摘要、交易复盘、策略归因。"""
 
 from .constants import DAILY_LOSS_LOCK_PCT, DEFAULT_BALANCE, MAX_LEVERAGE, MAX_RISK_PCT, STANDARD_RISK_PCT
 from .control import active_position, daily_realized_pnl, is_risk_locked, proposal_control_summary
 from .execution import update_equity_snapshot
 from .market import market_age_seconds, market_status
 from .state import state_settings
+from .utils import parse_utc_ms
+
+
+def trade_reviews(state):
+    """已平仓交易的复盘视图：策略上下文、入场理由、计划价、持仓时长，最新在前。"""
+    reviews = []
+    for trade in state.get("closed_trades", []):
+        held_seconds = None
+        opened = trade.get("opened_at")
+        closed = trade.get("closed_at")
+        if opened and closed:
+            try:
+                held_seconds = max(0, (parse_utc_ms(closed) - parse_utc_ms(opened)) // 1000)
+            except (TypeError, ValueError):
+                held_seconds = None
+        reviews.append({
+            "trade_id": trade.get("trade_id"),
+            "closed_at": trade.get("closed_at"),
+            "opened_at": trade.get("opened_at"),
+            "held_seconds": held_seconds,
+            "strategy_mode": trade.get("strategy_mode") or "--",
+            "setup_type": trade.get("setup_type") or "--",
+            "entry_reason": trade.get("plan_reason") or "--",
+            "entry_price": trade.get("entry_price"),
+            "exit_price": trade.get("exit_price"),
+            "plan_stop_loss": trade.get("plan_stop_loss"),
+            "plan_take_profits": trade.get("plan_take_profits"),
+            "contracts": trade.get("contracts"),
+            "realized_pnl": trade.get("realized_pnl"),
+            "exit_reason": trade.get("reason"),
+            "checklist": trade.get("setup_checklist"),
+        })
+    return list(reversed(reviews))
+
+
+def strategy_breakdown(state):
+    """按策略模式归因：交易数、胜率、净盈亏、平均盈亏。"""
+    groups = {}
+    for trade in state.get("closed_trades", []):
+        mode = trade.get("strategy_mode") or "unknown"
+        group = groups.setdefault(mode, {"trades": [], "wins": 0, "pnl": 0.0})
+        group["trades"].append(trade)
+        pnl = float(trade.get("realized_pnl", 0))
+        group["pnl"] = round(group["pnl"] + pnl, 4)
+        if pnl > 0:
+            group["wins"] += 1
+    breakdown = []
+    for mode, group in sorted(groups.items()):
+        count = len(group["trades"])
+        breakdown.append({
+            "strategy_mode": mode,
+            "trade_count": count,
+            "win_rate_pct": round(group["wins"] / count * 100, 2) if count else 0.0,
+            "net_pnl_usdt": group["pnl"],
+            "avg_pnl_usdt": round(group["pnl"] / count, 4) if count else 0.0,
+        })
+    return breakdown
 
 
 def performance_summary(state, unrealized=0.0):

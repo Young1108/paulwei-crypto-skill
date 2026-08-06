@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,6 +161,60 @@ class AutoTickControllerTest(unittest.TestCase):
         self.assertEqual(snapshot["mode"], "scan")
         self.assertEqual(snapshot["last_result_status"], "placeable")
         self.assertEqual(snapshot["max_consecutive_errors"], 5)
+
+    def test_auto_confirm_places_plan_when_scan_placeable(self):
+        placed = []
+
+        def fake_scan(_args):
+            return {"proposal": {"status": "placeable", "plan": {"plan_id": "plan_x"}}}
+
+        def fake_place(args):
+            placed.append(args.plan_id)
+            return {"ok": True, "command": "place", "plan_id": args.plan_id}
+
+        controller = paper_server.AutoTickController(
+            tick_func=lambda _args: {"ok": True, "status": "processed"},
+            scan_func=fake_scan,
+            default_interval=60,
+        )
+        controller.mode = "scan"
+        controller.auto_confirm = True
+        with mock.patch.object(paper_server.paper_bot, "command_place", side_effect=fake_place):
+            payload = controller.tick_once()
+        self.assertEqual(placed, ["plan_x"])
+        self.assertEqual(payload["status"], "auto_placed")
+        self.assertTrue(payload["auto_confirmed"])
+
+    def test_auto_confirm_skips_wait_and_keeps_scan_result(self):
+        def fake_scan(_args):
+            return {"ok": True, "command": "scan", "proposal": {"status": "wait", "reason": "条件不足"}}
+
+        controller = paper_server.AutoTickController(
+            tick_func=lambda _args: {"ok": True, "status": "processed"},
+            scan_func=fake_scan,
+            default_interval=60,
+        )
+        controller.mode = "scan"
+        controller.auto_confirm = True
+        with mock.patch.object(paper_server.paper_bot, "command_place") as mocked:
+            payload = controller.tick_once()
+        mocked.assert_not_called()
+        self.assertEqual(payload["command"], "scan")
+
+    def test_auto_confirm_off_leaves_scan_result_untouched(self):
+        def fake_scan(_args):
+            return {"ok": True, "command": "scan", "proposal": {"status": "placeable", "plan": {"plan_id": "plan_x"}}}
+
+        controller = paper_server.AutoTickController(
+            tick_func=lambda _args: {"ok": True, "status": "processed"},
+            scan_func=fake_scan,
+            default_interval=60,
+        )
+        controller.mode = "scan"
+        with mock.patch.object(paper_server.paper_bot, "command_place") as mocked:
+            payload = controller.tick_once()
+        mocked.assert_not_called()
+        self.assertEqual(payload["command"], "scan")
 
     def test_api_interval_validation(self):
         with self.assertRaises(paper_server.paper_bot.PaperBotError):

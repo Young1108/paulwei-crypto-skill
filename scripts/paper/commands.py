@@ -52,6 +52,13 @@ def command_settings(args):
     if raw_mode is not None:
         settings["strategy_mode"] = validate_strategy_mode(raw_mode)
         updated = True
+    raw_confirm = getattr(args, "auto_confirm_orders", None)
+    if raw_confirm is not None:
+        if isinstance(raw_confirm, str):
+            settings["auto_confirm_orders"] = raw_confirm.strip().lower() in {"1", "true", "yes", "on"}
+        else:
+            settings["auto_confirm_orders"] = bool(raw_confirm)
+        updated = True
     if updated:
         state["settings"] = settings
         save_state(path, state)
@@ -195,7 +202,12 @@ def command_place(args):
             "stop_loss": plan["stop_loss"],
             "take_profits": plan["take_profits"],
             "leverage": plan["leverage"],
-            "fee_rate": entry["fee_rate"]
+            "fee_rate": entry["fee_rate"],
+            # 复盘上下文快照：平仓后即使计划被清理，也能回溯这笔交易的策略逻辑
+            "strategy_mode": plan.get("strategy_mode"),
+            "setup_type": plan.get("setup_type"),
+            "plan_reason": plan.get("reason"),
+            "setup_checklist": plan.get("setup_checklist"),
         }
         open_orders.append(order)
 

@@ -720,6 +720,48 @@ button.primary .btn-desc {
   align-items: end;
 }
 
+/* 机器人模式（自动确认挂单）+ 紧急停止 */
+.auto-robot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--amber-line);
+  border-radius: var(--radius-s);
+  background: var(--amber-soft);
+}
+
+.robot-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.robot-switch input {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  accent-color: var(--amber);
+  cursor: pointer;
+}
+
+.robot-switch-label {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+#emergencyStopBtn {
+  min-height: 34px;
+  padding: 0 16px;
+  font-weight: 750;
+  flex-shrink: 0;
+}
+
 /* 自检 */
 .preflight-checks {
   display: grid;
@@ -1319,6 +1361,178 @@ select:focus {
   font-weight: 600;
 }
 
+/* ---------- 策略对比（策略实验室） ---------- */
+
+.bench-controls {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.bench-strategies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.bench-strategies label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.bench-strategies input {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+
+.bench-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+#benchView {
+  background: var(--panel);
+}
+
+.bench-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.bench-table th,
+.bench-table td {
+  padding: 9px 14px;
+  text-align: right;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bench-table th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: right;
+}
+
+.bench-table th:first-child,
+.bench-table td:first-child {
+  text-align: left;
+}
+
+.bench-table td:first-child {
+  font-weight: 650;
+}
+
+.bench-table .bench-signal {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  text-align: left;
+}
+
+/* ---------- 交易复盘 ---------- */
+
+.review-body {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  background: var(--panel);
+}
+
+.review-body h3 {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+
+.review-list {
+  display: grid;
+  gap: 10px;
+}
+
+.review-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--panel-2);
+}
+
+.review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.review-head strong {
+  font-size: 14px;
+}
+
+.review-head span {
+  font-size: 14px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  overflow: hidden;
+  background: var(--line);
+}
+
+.review-grid p {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--panel);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.review-grid span {
+  color: var(--muted);
+}
+
+.review-reason {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.review-reason span {
+  color: var(--muted);
+  margin-right: 6px;
+}
+
+.review-card .faq summary {
+  font-size: 12px;
+}
+
+.review-card .faq p {
+  font-size: 12px;
+}
+
 /* ---------- 卡片 / 空态 ---------- */
 
 .empty,
@@ -1850,6 +2064,11 @@ select:focus {
 
   .simple-list p {
     grid-template-columns: 1fr;
+  }
+
+  .auto-robot-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .summary-meta {
