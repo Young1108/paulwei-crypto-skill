@@ -126,14 +126,35 @@ feat(web): 交易终端布局与 K 线周期切换即时响应
 python3 -m unittest discover -s tests -q
 ```
 
-- 所有改动提交前必须跑通全量测试（当前 78 用例）
+- 所有改动提交前必须跑通全量测试（当前 86 用例）
 - **新功能必须带测试**：策略模式加 placeable/wait 用例；接口加解析/边界用例
 - 测试风格：`unittest`，禁网络请求（行情用 `PAPER_BOT_MARKET_FIXTURE` / `PAPER_BOT_KLINE_FIXTURE` 注入）
 - fixture 模式不得命中缓存（避免测试间污染）
 
 ---
 
-## 5. 本地开发与部署
+## 5. 文档同步约定
+
+项目有一套**可交付给任意开发者**的文档体系（`docs/`），修改代码必须同步：
+
+| 文档 | 什么时候必须更新 |
+|---|---|
+| `docs/ARCHITECTURE.md` | 分层/模块/运行时架构、策略体系、数据流、设计决策变化 |
+| `docs/DATA_MODEL.md` | 账本字段、settings、Plan/Order/Position/Trade 结构、迁移逻辑变化 |
+| `docs/API.md` | 新增/修改/删除 HTTP 端点、SSE 事件格式、响应结构变化 |
+| `docs/DEPLOYMENT.md` | 启动方式、常驻方案、环境变量、故障排查相关内容变化 |
+| `docs/CHANGELOG.md` | **每次有用户可见改动**（新功能/修复/重构/文档），按日期分组追加一条 |
+| `README.md` | 核心特性、快速开始、CLI/API 表、测试数（与 `tests/` 实际用例数一致） |
+
+**硬性约定**：
+
+1. 改架构/数据/API/部署行为后，文档不同步 = 提交不完整，不得合入
+2. `CHANGELOG.md` 每次提交（含文档提交）都应追加；`docs:` 类型提交改文档本身时也要更新 CHANGELOG
+3. 测试用例数变化时，同步 README 与 CONTRIBUTING 中写死的数字
+
+---
+
+## 6. 本地开发与部署
 
 ```bash
 # 启动 Web 服务（前端静态文件实时读磁盘，改 web/ 无需重启）

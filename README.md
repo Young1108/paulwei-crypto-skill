@@ -20,6 +20,7 @@ Paul Wei 是 BitMEX 官方 Hall of Legends 认证交易员，6 年公开实盘�
 - [风控规则](#风控规则)
 - [数据来源与代理](#数据来源与代理)
 - [测试](#测试)
+- [开发者文档](#开发者文档)
 - [Paul Wei 的交易风格](#paul-wei-的交易风格)
 - [项目边界](#项目边界)
 
@@ -30,8 +31,12 @@ Paul Wei 是 BitMEX 官方 Hall of Legends 认证交易员，6 年公开实盘�
 - **纯 Paper 模拟**：账本只写本地 `data/paper_state.json`，不连接真实账户、不需要 API Key、不下真实订单
 - **10 种做空策略**：从价格结构到资金费率/量能/周线多因子，再到多因子共振组合
 - **三维共振仓位**：共振因子越多，仓位越大（0.5% → 1.0% 硬上限内），对应魏神「三维共振入场」理念
-- **实时 K 线可视化**：手绘 canvas 蜡烛图（零第三方依赖），叠加均线、成交量、挂单/止损/止盈标记线
+- **实时 K 线可视化**：手绘 canvas 蜡烛图（零第三方依赖），叠加均线、成交量、挂单/止损/止盈标记线，悬停十字光标 + OHLC 面板
+- **SSE 实时推送**：状态变更秒级到达前端，断线自动降级轮询
+- **策略实验室（多策略对比）**：每个策略独立模拟账户并行自动运行，跑出各策略真实战绩
+- **交易复盘**：逐笔交易回溯（策略/形态/入场理由/条件明细/持仓时长）+ 策略归因（哪个策略在赚钱）
 - **完整风控**：单笔标准风险 0.5%、最大 1%、杠杆上限 3x、日内亏损 2% 锁定
+- **机器人模式（全自动闭环）**：勾选后 Scan 出单自动确认挂单，自动止盈止损，一键紧急停止；不勾选则仍只生成待确认草案
 - **自动运行**：支持 Tick/Scan 自动循环，运行前自检 + 连续错误熔断
 - **CLI + Web 双入口**：命令行批处理 + 本地 Web 控制台
 
@@ -263,9 +268,14 @@ python3 scripts/paper_bot.py settings --strategy-mode funding
 | `/api/pause` / `/api/resume` | 暂停/恢复 `{reason}` |
 | `/api/settings` | 更新设置 `{strategy_mode, proposal_cooldown_seconds}` |
 | `/api/preflight` | 自检 `{mode}` |
-| `/api/auto/start` | 启动自动运行 `{mode, interval_seconds, max_consecutive_errors, ...}` |
+| `/api/auto/start` | 启动自动运行 `{mode, interval_seconds, max_consecutive_errors, auto_confirm, ...}` |
 | `/api/auto/stop` | 停止自动运行 |
 | `/api/auto/reset` | 重置熔断 |
+| `/api/bench/status` | 策略对比状态（各策略独立账本战绩） |
+| `/api/bench/start` | 启动策略对比 `{strategies, interval_seconds}` |
+| `/api/bench/stop` | 停止策略对比 |
+| `/api/reviews` | 交易复盘（逐笔回溯 + 策略归因） |
+| `/api/events` | SSE 实时事件流（状态变更秒级推送） |
 
 ---
 
@@ -326,9 +336,25 @@ PAULWEI_MARKET_PROXY_MODE=system PAULWEI_MARKET_HTTP_CLIENT=urllib python3 scrip
 python3 -m unittest discover -s tests -q
 ```
 
-78 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、CLI 全链路等。
+86 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、自动确认挂单、复盘沉淀、CLI 全链路等。
 
 > 提交与开发约定（commit 规范、模块边界、新增策略步骤）见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+---
+
+## 开发者文档
+
+面向接手的开发者（可交付给任意开发者独立上手），`docs/` 目录：
+
+| 文档 | 内容 |
+|---|---|
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构设计：分层与模块职责、策略体系、运行时架构（自动循环/SSE/Bench）、数据流、关键设计决策（ADR）、扩展指南 |
+| [DATA_MODEL.md](docs/DATA_MODEL.md) | 数据模型：账本结构、设置、Plan/Order/Position/Trade 对象、复盘自包含链路、迁移策略 |
+| [API.md](docs/API.md) | API 契约：全部 GET/POST 端点、请求/响应示例、SSE 事件格式、错误约定 |
+| [DEPLOYMENT.md](docs/DEPLOYMENT.md) | 部署运维：快速启动、launchd 常驻、升级流程、故障排查手册、备份恢复 |
+| [CHANGELOG.md](docs/CHANGELOG.md) | 变更记录：全部提交与架构演进的逐条沉淀 |
+
+**约定**：修改架构/数据/API/部署行为时，必须同步上述文档并在 CHANGELOG 追加一条（见 CONTRIBUTING）。
 
 ---
 

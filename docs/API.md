@@ -1,0 +1,226 @@
+# API 参考文档（API REFERENCE）
+
+> 面向接手的开发者与前端调用方。`paper_server.py` 暴露本地 HTTP API（默认 `http://127.0.0.1:8787`），同时托管静态前端。所有端点均为 **JSON**，统一响应约定见 §0。
+
+---
+
+## 0. 通用约定
+
+**响应格式**（除 SSE 流与静态文件外）：
+
+```jsonc
+// 成功
+{ "ok": true, "command": "scan", "proposal": { ... }, ... }
+// 失败（HTTP 400 / 500）
+{ "ok": false, "error": "Paper state not initialized. Run init first." }
+```
+
+**错误码**：
+
+| HTTP | 场景 |
+|---|---|
+| 200 | 成功（业务失败时 `ok=false` 也返回 200 的场景少见，多数用 400） |
+| 400 | 业务错误 / 参数非法 / `PaperBotError` |
+| 404 | 未知路径（回退到静态文件，找不到返回 404） |
+| 500 | 未捕获异常（带 `error` 与 `trace`） |
+
+**写操作安全性**：每个写请求内部加 `PAPER_OPERATION_LOCK` + 账本文件锁，任意并发（Web 与 CLI 同时操作）安全。
+
+**内容类型**：请求头 `Content-Type: application/json`；响应 `application/json`。
+
+---
+
+## 1. GET 端点
+
+### 1.1 `GET /api/status` — 完整状态
+
+Web 前端的主数据源，聚合：行情、账户、持仓、挂单、草案、风控、绩效、策略模式、自动运行快照、复盘。
+
+```jsonc
+{
+  "ok": true,
+  "status": {
+    "account": { "equity": 500.0, "cash_balance": 500.0, "initial_balance": 500.0,
+                 "peak_equity": 500.0, "max_drawdown_pct": 0.0, "daily_pnl_usdt": 0.0 },
+    "market": { "symbol": "BTCUSDT", "price": 64618.5, "change_pct_24h": 0.32,
+                "timestamp": "...", "age_seconds": 2 },
+    "position": null,                       // 或 §DATA_MODEL 3.3 结构
+    "open_orders": [],
+    "pending_plans": [],
+    "risk": { "locked": false, "daily_realized_pnl_usdt": 0.0, "lock_threshold_usdt": -10.0 },
+    "proposal_control": { "configured_cooldown_seconds": 180, "effective_cooldown_seconds": 180,
+                          "cooldown_until": null },
+    "strategy_mode": "strict",
+    "settings": { ... },                    // §DATA_MODEL 2
+    "performance": { "trade_count": 0, "wins": 0, "losses": 0, "win_rate_pct": 0,
+                     "net_pnl_usdt": 0, "profit_factor": null },
+    "equity_snapshots": [],
+    "auto_tick": { "running": false, "mode": "tick", "auto_confirm": false,
+                   "interval_seconds": 60, "tick_count": 0, ... },
+    "trading_paused": false,
+    "expired_items": { "plans": [], "orders": [] }
+  }
+}
+```
+
+### 1.2 `GET /api/health` — 健康检查 + 自动运行快照
+
+```jsonc
+{ "ok": true, "service": "paper-server", "auto_tick": { "running": false, ... } }
+```
+
+### 1.3 `GET /api/klines?interval=Min60&limit=120` — 多周期 K 线
+
+| 参数 | 说明 | 合法值 |
+|---|---|---|
+| `interval` | K 线周期（默认 Min60） | `Min1/5/15/30/60`、`Hour4`、`Day1`、`Week1` |
+| `limit` | 返回根数（默认 120，钳制 2–500） | 整数 |
+
+- 后端有 15s TTL 内存缓存（`market._kline_cache`），重复请求秒回
+- 非法 interval → HTTP 400 `{"ok": false, "error": "interval must be one of ..."}`
+
+```jsonc
+{
+  "ok": true, "symbol": "BTC_USDT", "interval": "Min60", "count": 120,
+  "candles": [
+    { "time": 1234567890000, "open": 64500.0, "high": 64620.0,
+      "low": 64450.0, "close": 64580.0, "volume": 12.5 }
+  ]
+}
+```
+
+### 1.4 `GET /api/backups` — 账本备份列表
+
+```jsonc
+{ "ok": true, "backups": [ { "name": "paper_state.20260807_000000.a1b2c3d4.json",
+                             "path": "...", "size_bytes": 2048,
+                             "modified_at": "2026-08-07T00:00:00Z" } ] }
+```
+
+### 1.5 `GET /api/settings` — 当前设置
+
+```jsonc
+{ "ok": true, "settings": { "proposal_cooldown_seconds": 180, "strategy_mode": "strict",
+                            "auto_confirm_orders": false } }
+```
+
+### 1.6 `GET /api/preflight` — 运行前自检
+
+```jsonc
+{ "ok": true, "preflight": { "overall": "ok" | "failed", "checks": [ { "name": "...",
+       "status": "ok|warn|fail", "message": "...", "severity": "info|warning|critical",
+       "details": "...", "remediation": "..." } ] } }
+```
+
+### 1.7 `GET /api/export/state` — 导出完整账本（下载 JSON）
+
+直接返回 `data/paper_state.json` 全文。
+
+### 1.8 `GET /api/bench/status` — 策略实验室状态
+
+```jsonc
+{
+  "ok": true,
+  "bench": {
+    "running": false,
+    "interval_seconds": 300,
+    "strategies": ["meanrev", "trend", "breakout", "funding", "combo"],
+    "run_count": 0, "error_count": 0, "started_at": null, "last_run_at": null,
+    "results": [ { "strategy_mode": "meanrev", "equity": 500.0, "trade_count": 0,
+                   "win_rate_pct": 0.0, "net_pnl_usdt": 0.0,
+                   "last_status": "wait", "last_reason": "..." } ]
+  }
+}
+```
+
+### 1.9 `GET /api/reviews` — 交易复盘（逐笔 + 归因）
+
+```jsonc
+{
+  "ok": true,
+  "reviews": [ { "trade_id": "tr_...", "strategy_mode": "combo", "setup_type": "...",
+                 "plan_reason": "...", "entry_price": 76000.0, "exit_price": 74800.0,
+                 "realized_pnl": 35.78, "reason": "take_profit",
+                 "opened_at": "...", "closed_at": "...", "duration_seconds": 3600,
+                 "plan_stop_loss": 77000.0, "plan_take_profits": [...],
+                 "setup_checklist": { ... } } ],
+  "strategy_breakdown": [ { "strategy_mode": "combo", "trades": 1, "wins": 1, "losses": 0,
+                            "win_rate_pct": 100.0, "net_pnl_usdt": 35.78, "avg_pnl_usdt": 35.78 } ]
+}
+```
+
+### 1.10 `GET /api/events` — SSE 实时事件流
+
+`text/event-stream`，每条事件携带**完整状态快照**（同 `/api/status`）：
+
+```
+data: {"type": "status", "status": { ...完整状态... }}
+
+```
+
+- 触发：任何写操作完成、自动循环每轮、启停/熔断、Bench 每轮
+- 兜底：无事件时每 2 秒发一次心跳（同一格式），保证连接存活
+- 前端 `EventSource("/api/events")` 订阅，断线自动重连 + 降级轮询
+
+---
+
+## 2. POST 端点
+
+统一入参 JSON body；响应含 `command` 字段标识。
+
+### 2.1 交易操作
+
+| 路径 | 请求体 | 响应要点 |
+|---|---|---|
+| `/api/init` | `{"balance": 500}` | 重置账户（旧账本自动备份）；返回 `{"ok": true, "state": {...}, "backup_path": "..."}` |
+| `/api/scan` | `{"symbol":"BTCUSDT","side":"short","risk_pct":0.005,"leverage":3}` | tick + propose 一步完成；返回 `{"proposal": {status: placeable\|wait, ...}, "tick": {...}}` |
+| `/api/propose` | `{"symbol":"BTCUSDT","side":"short","risk_pct":0.005,"leverage":3,"strategy_mode":"combo","force":false}` | 只出草案不推进成交；`force` 跳过冷却 |
+| `/api/place` | `{"plan_id":"plan_..."}` | 确认挂单；返回 `{"order": {...}}`；草案不存在/已过期 → 400 |
+| `/api/tick` | `{}` | 拉最新行情推进成交/止盈止损/清理过期；返回 `{"processed": true, "filled_orders": [...], "closed_positions": [...]}` |
+| `/api/cancel` | `{"all": true}` 或 `{"plan_id":"...","order_id":"..."}` | 取消草案/挂单 |
+| `/api/pause` | `{"reason":"..."}` | 暂停新草案生成 |
+| `/api/resume` | `{}` | 恢复 |
+
+### 2.2 设置
+
+| 路径 | 请求体 | 说明 |
+|---|---|---|
+| `/api/settings` | `{"strategy_mode":"combo"}` / `{"proposal_cooldown_seconds":120}` / `{"auto_confirm_orders":true}` | 更新任意设置字段；返回 `{"ok":true,"settings":{...},"updated":["strategy_mode"]}` |
+
+### 2.3 自检
+
+| 路径 | 请求体 | 说明 |
+|---|---|---|
+| `/api/preflight` | `{"mode":"scan"}` | 运行前自检；`mode` ∈ `tick`/`scan` |
+
+### 2.4 自动运行（AutoTick）
+
+| 路径 | 请求体 | 说明 |
+|---|---|---|
+| `/api/auto/start` | `{"mode":"scan","interval_seconds":60,"max_consecutive_errors":3,"auto_confirm":true,"symbol":"BTCUSDT","side":"short","risk_pct":0.005,"leverage":3}` | 启动后台循环；已运行返回 `status:"already_running"` |
+| `/api/auto/stop` | `{}` | 停止循环 |
+| `/api/auto/reset` | `{}` | 重置熔断（`halted_at`/`halt_reason`/`consecutive_error_count` 清零） |
+
+**auto_confirm 说明**：`true` 时 scan 产出 `placeable` 草案将自动挂单（机器人模式）；`false`（默认）只出草案。响应示例：
+
+```jsonc
+{ "ok": true, "command": "auto/start", "preflight": { ... },
+  "auto_tick": { "running": true, "mode": "scan", "auto_confirm": true, "interval_seconds": 60 } }
+```
+
+### 2.5 策略实验室（Bench）
+
+| 路径 | 请求体 | 说明 |
+|---|---|---|
+| `/api/bench/start` | `{"strategies":["meanrev","combo"],"interval_seconds":300}` | 启动多策略对比（每策略独立账本）；`strategies` 缺省用默认集 |
+| `/api/bench/stop` | `{}` | 停止 |
+
+---
+
+## 3. 调用方注意事项
+
+1. **前端约定**：`app.js` 用 `api(path, body)` 统一封装（自动抛错 + toast），K 线刷新走独立的静默 fetch（避免闪禁操作按钮）
+2. **写操作会刷新状态**：完成后应重新拉 `/api/status` 或等 SSE 推送
+3. **错误文案**：`error` 字段是面向用户的完整中文/英文说明，可直接展示
+4. **无鉴权**：仅监听 `127.0.0.1`，不要暴露到公网
+5. **CLI 等价**：除 `/api/events`、`/api/klines`、`/api/export/state`、bench 外，多数端点与 CLI 子命令一一对应（见 README「CLI 命令参考」）

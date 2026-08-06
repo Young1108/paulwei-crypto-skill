@@ -1,0 +1,141 @@
+# 变更记录（CHANGELOG）
+
+> 面向接手的开发者。本文档沉淀本项目从诞生到当前的全部架构演进与功能修改，按日期分组，与 git 提交一一对应。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 精神。
+
+---
+
+## [Unreleased] — 2026-08-07
+
+### Added — 阶段 3：实时推送 + 多策略并行
+
+- **SSE 实时状态推送**（`/api/events`）
+  - 后端：`_state_dirty` 事件 + `notify_state_changed()`（所有写操作、自动循环每轮、启停/熔断后触发）；SSE 流 2 秒心跳兜底；断连静默
+  - 前端：`EventSource` 订阅，收到 status 立即渲染；SSE 断线自动降级 15s 轮询，EventSource 自动重连
+  - 零依赖：SSE 是 HTTP 标准，无需 WebSocket 库
+- **策略实验室（多策略对比）**：`BenchController`
+  - 每策略独立模拟账本 `data/bench/{mode}.json`（已 gitignore），自动 init 500U + scan + 自动挂单
+  - 单策略失败不影响其他；API：`/api/bench/status|start|stop`
+  - 前端「策略对比」面板：勾选策略 → 启动 → 表格对比权益/交易/胜率/净盈亏/上次信号
+- **测试**：`test_paper_server.py` 补齐（AutoTick/Bench 相关），测试总数 **86**
+
+### Added — 阶段 4：数据沉淀与交易复盘
+
+- **复盘数据自包含链路**：plan → order → position → trade 全程携带 `strategy_mode` / `setup_type` / `plan_reason` / `setup_checklist`（快照复制，非引用；计划被清理也可回溯）
+- `reporting.trade_reviews`（逐笔复盘，含持仓时长）+ `strategy_breakdown`（策略归因）
+- API：`GET /api/reviews`；前端「交易复盘」面板（归因表 + 逐笔卡片，checklist 可展开）
+- **测试**：新增复盘上下文/归因/close_position 快照用例
+
+### Changed
+
+- README：特性与 API 表同步 SSE/策略实验室/复盘
+
+---
+
+## [2026-08-07] — 交互体验与文档体系
+
+### Added — K 线悬停交互（提交 `2f992f7`）
+
+- 双层 canvas：底层静态图（蜡烛/均线/成交量/标记线）+ 光标层（十字线/OHLC 面板）
+- 悬停交互：垂直十字线吸附蜡烛、水平线跟随鼠标、右侧价格轴与底部时间轴标签、右上角 OHLC 面板（时间/开/高/低/收/量 + 涨跌色条）
+- 支持触屏（touchstart/touchmove）；数据更新自动清除过期光标；移动端断点适配双层结构
+
+### Added — 提交规范固化（提交 `3cdfbe0`）
+
+- 新增 `CONTRIBUTING.md`：Conventional Commits 规范（type/scope 表、subject/body 规则）、分支推送约定、分层依赖与新增策略步骤、测试要求、本地开发部署
+- README 测试章节链接 CONTRIBUTING
+
+### Added — 交易终端布局与 K 线响应优化（提交 `1ce4746`）
+
+- 页面顶部左右分栏交易终端：左 K 线（~80%）、右价格信息栏（~20%，BTC 实时价/24h 涨跌/权益/今日盈亏/回撤/风控状态）；原指标卡并入右栏；渲染逻辑零改动
+- K 线后端 15s TTL 缓存（线程安全、fixture 隔离）：重复请求 0.83s → 0.002s
+- 周期切换即时反馈：按钮高亮 + 旧数据重绘 + 加载态；请求序号防竞态；启动预热常用周期
+- 测试增至 78（新增 fixture 缓存隔离验证）
+
+### Changed
+
+- 前端布局：K 线前移至页面首位，移除原独立 K 线面板（并入终端）
+- 响应式：≤900px 上下堆叠 + 信息栏 4 列横排；≤560px 2 列、canvas 320px
+
+---
+
+## [2026-08-07] — 架构重构里程碑（提交 `10b0dd8`）
+
+### Refactored — 单体脚本拆分为分层包
+
+- 3023 行单体 `paper_bot.py` → `scripts/paper/` 分层包（18 模块，~3200 行）
+  - 基础层：`constants` / `utils` / `state`（含 fcntl 文件锁、备份、迁移）
+  - 数据层：`market`（MEXC ticker/K 线 + TTL 缓存 + analyze 调用）
+  - 风控层：`control`；策略层：`checklist` + `strategies/` 子包（base/classic/price/factors/combo）
+  - 计划层：`plan`；执行层：`execution`；报表层：`reporting`；接口层：`commands` / `cli`
+- 依赖严格自上而下无循环；`paper_bot.py` 改为兼容门面（`from paper import *`），tests/server/CLI **零改动**
+- 拆分方法：AST 驱动脚本按函数精确切分 + 自动分析依赖生成 import（函数体零改动）
+
+### Fixed — 拆分暴露的历史隐患
+
+- AST `node.lineno` 不含装饰器行 → `@contextmanager` 丢失（文件锁失效），修复为取 `decorator_list` 最早行
+- 模块下沉一级后 `Path(__file__).parents` 解析错位 → `DEFAULT_STATE_PATH` 指向不存在的 `scripts/data/`，修为 `parents[2]`
+- 补齐遗漏的 stdlib import（`fcntl` / `SimpleNamespace` / `urllib.request`）
+- 清理误生成的 `scripts/data/`，`.gitignore` 增补
+
+### Added
+
+- `scripts/install_launch_agent.sh`：macOS launchd 常驻一键脚本
+- README 完整重写：架构目录树、模块职责表、10 策略详解、CLI/API 参考、风控、数据来源、边界
+- 测试总数 **77**（重构前后一致，零回归）
+
+---
+
+## [2026-08-05] — 前端深度优化 + 策略模式标定（提交 `7b9c1d7`）
+
+### Added — 前端交互与展示深度优化（web/）
+
+- Sticky 毛玻璃顶栏：实时价 + 24h 涨跌 + 连接状态倒计时常驻
+- 指标卡置顶；计划/持仓双栏并列；使用说明移至底部
+- 统一设计 token；数字 `tabular-nums`；键盘 focus-visible；`prefers-reduced-motion` 降级
+- 价格变动闪烁（涨绿跌红）、按钮级 loading spinner、toast 可关闭 + 堆叠上限、空态统一
+- 权益曲线新增起始权益基准虚线
+
+### Added — 策略模式与标定（后端配套）
+
+- 策略模式 `strict`/`practice`、冷却分级（出单 3min / 观望 10s / 练习不冷却）
+- 做空条件检查 + 近高点/压力区标定（`calibrate_short_setup.py`）
+- 测试总数 **47**；`.gitignore` 增补本地账本与 `.workbuddy/`
+
+---
+
+## [2026-06-01] — 恢复控制与自动化安全（提交 `ff62766`、`5db68e7`）
+
+- **恢复控制**（`ff62766`）：熔断后一键恢复、错误计数可视化、状态快照完整性
+- **自动化安全**（`5db68e7`）：自动运行自检前置、连续错误自动停机（熔断）、运行参数校验（间隔/错误上限钳制）
+- **控制改进**（`360387a`）：暂停/恢复新草案、取消草案/挂单、冷却配置化
+- **机器人基础**（`153f412`、`b9babc0`）：
+  - `b9babc0`：BTC paper 交易机器人初版——限价做空撮合、计划/挂单/持仓/交易账本、权益快照
+  - `153f412`：自动化改进——Tick/Scan 自动循环、preflight 自检、状态报表
+
+---
+
+## [2026-05-03] — 技能初建与安全强化（提交 `b583d0c`、`5c6bd7b`、`bd149cc`）
+
+- `bd149cc`：Skill 安全性扫描，添加安全审查报告与操作日志
+- `5c6bd7b`：强化安全性与合规性，优化 paulwei-crypto 技能
+- `b583d0c`：添加 Paul Wei 加密交易技能及评估框架（`references/framework.md`）与市场分析脚本（`scripts/analyze.py`：多交易所行情竞速、MA/支撑压力/结构/费率分析）
+
+---
+
+## [2026-04-23] — 项目诞生（提交 `18c69ee`、`0315b84`）
+
+- 首个版本与 260423 更新：Paul Wei 交易框架文档与技能骨架
+
+---
+
+## 附录：演化时间线（速览）
+
+| 时间 | 里程碑 |
+|---|---|
+| 2026-04-23 | 项目诞生：框架文档 + 技能骨架 |
+| 2026-05-03 | 安全强化 + 市场分析脚本（analyze.py） |
+| 2026-05-27 ~ 06-01 | paper 交易机器人：撮合/风控/自动循环/熔断 |
+| 2026-08-05 | 前端深度优化 + 策略模式标定（47 测试） |
+| 2026-08-07 | 分层重构（77 测试）→ 终端布局 + K 线优化（78）→ K 线交互（86 覆盖后续）→ **SSE + 策略实验室 + 交易复盘（86）** |
+
+> 提交规范见 [CONTRIBUTING.md](../CONTRIBUTING.md)。新功能/修复必须在本文件追加一条（按日期分组）。
