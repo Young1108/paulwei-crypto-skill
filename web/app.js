@@ -80,6 +80,7 @@ const els = {
   equityCurveCanvas: document.querySelector("#equityCurveCanvas"),
   equityCurveText: document.querySelector("#equityCurveText"),
   klineCanvas: document.querySelector("#klineCanvas"),
+  klineOverlay: document.querySelector("#klineOverlay"),
   intervalSwitch: document.querySelector("#intervalSwitch"),
   klineMeta: document.querySelector("#klineMeta"),
   logView: document.querySelector("#logView"),
@@ -946,43 +947,32 @@ function drawKlineHLine(ctx, price, yFor, x1, x2, color, label) {
   ctx.restore();
 }
 
-function renderKlineChart() {
+const klineCursor = { active: false, index: -1, x: 0, y: 0 };
+
+function klineGeometry() {
+  // 底层 + 光标层共享的几何计算（含双 canvas 尺寸同步）
   const canvas = els.klineCanvas;
-  if (!canvas) return;
   const candles = klineState.candles || [];
-  const ctx = canvas.getContext("2d");
   const width = canvas.clientWidth || canvas.width;
   const height = canvas.clientHeight || canvas.height;
   const scale = window.devicePixelRatio || 1;
-  if (canvas.width !== Math.floor(width * scale) || canvas.height !== Math.floor(height * scale)) {
-    canvas.width = Math.floor(width * scale);
-    canvas.height = Math.floor(height * scale);
-  }
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = "#12151a";
-  ctx.fillRect(0, 0, width, height);
-
-  if (candles.length < 2) {
-    ctx.fillStyle = "#8b96a3";
-    ctx.font = "13px system-ui, sans-serif";
-    ctx.fillText("K 线数据加载中…", 18, Math.round(height / 2));
-    return;
-  }
-
+  [canvas, els.klineOverlay].forEach((el) => {
+    if (!el) return;
+    if (el.width !== Math.floor(width * scale) || el.height !== Math.floor(height * scale)) {
+      el.width = Math.floor(width * scale);
+      el.height = Math.floor(height * scale);
+    }
+  });
   const padLeft = 10, padRight = 62, padTop = 14, padBottom = 46;
   const volHeight = Math.round((height - padTop - padBottom) * 0.16);
   const priceHeight = height - padTop - padBottom - volHeight - 8;
   const chartWidth = width - padLeft - padRight;
-
-  // 挂单 / 止损 / 止盈标记线（来自最新状态）
   const orderPrices = (latestStatus?.open_orders || []).map((o) => Number(o.price)).filter(Number.isFinite);
   const position = latestStatus?.position;
   const stopPrice = position ? Number(position.stop_loss) : null;
   const tpPrices = position
     ? (position.take_profits || []).map((t) => Number(t?.price ?? t)).filter(Number.isFinite)
     : [];
-
   let lo = Infinity;
   let hi = -Infinity;
   candles.forEach((c) => { lo = Math.min(lo, c.low); hi = Math.max(hi, c.high); });
@@ -993,10 +983,33 @@ function renderKlineChart() {
   const rangePad = (hi - lo) * 0.06;
   lo -= rangePad;
   hi += rangePad;
+  return {
+    width, height, scale,
+    padLeft, padRight, padTop, padBottom, volHeight, priceHeight, chartWidth,
+    lo, hi, orderPrices, stopPrice, tpPrices, candles,
+    xFor: (i) => padLeft + ((i + 0.5) / candles.length) * chartWidth,
+    yFor: (v) => padTop + ((hi - v) / (hi - lo)) * priceHeight,
+    candleW: Math.max(1, (chartWidth / candles.length) * 0.62),
+  };
+}
 
-  const xFor = (i) => padLeft + ((i + 0.5) / candles.length) * chartWidth;
-  const yFor = (v) => padTop + ((hi - v) / (hi - lo)) * priceHeight;
-  const candleW = Math.max(1, (chartWidth / candles.length) * 0.62);
+function renderKlineChart() {
+  const canvas = els.klineCanvas;
+  if (!canvas) return;
+  const g = klineGeometry();
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(g.scale, 0, 0, g.scale, 0, 0);
+  ctx.clearRect(0, 0, g.width, g.height);
+  ctx.fillStyle = "#12151a";
+  ctx.fillRect(0, 0, g.width, g.height);
+  const candles = g.candles;
+  if (candles.length < 2) {
+    ctx.fillStyle = "#8b96a3";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.fillText("K 线数据加载中…", 18, Math.round(g.height / 2));
+    return;
+  }
+  const { padLeft, padRight, padTop, padBottom, volHeight, priceHeight, chartWidth, lo, hi, xFor, yFor, candleW } = g;
 
   // 网格 + 右侧价格轴
   ctx.strokeStyle = "#262d38";
@@ -1008,15 +1021,15 @@ function renderKlineChart() {
     const y = yFor(v);
     ctx.beginPath();
     ctx.moveTo(padLeft, y);
-    ctx.lineTo(width - padRight, y);
+    ctx.lineTo(g.width - padRight, y);
     ctx.stroke();
-    ctx.fillText(fmtKlinePrice(v), width - padRight + 6, y + 3);
+    ctx.fillText(fmtKlinePrice(v), g.width - padRight + 6, y + 3);
   }
 
   // 底部时间轴
   const timeStep = Math.max(1, Math.floor(candles.length / 5));
   for (let i = 0; i < candles.length; i += timeStep) {
-    ctx.fillText(fmtKlineTime(candles[i].time, klineState.interval), xFor(i) - 14, height - padBottom + 16);
+    ctx.fillText(fmtKlineTime(candles[i].time, klineState.interval), xFor(i) - 14, g.height - padBottom + 16);
   }
 
   // 成交量柱（底部小区，淡色）
@@ -1025,7 +1038,7 @@ function renderKlineChart() {
     const up = c.close >= c.open;
     const vh = (c.volume / maxVol) * volHeight;
     ctx.fillStyle = up ? "rgba(63,206,138,0.26)" : "rgba(255,111,111,0.26)";
-    ctx.fillRect(xFor(i) - candleW / 2, height - padBottom - vh, candleW, vh);
+    ctx.fillRect(xFor(i) - candleW / 2, g.height - padBottom - vh, candleW, vh);
   });
 
   // 蜡烛（绿涨红跌，与权益曲线一致）
@@ -1049,9 +1062,9 @@ function renderKlineChart() {
   drawKlineMA(ctx, candles, 14, xFor, yFor, "#b37feb");
 
   // 挂单 / 止损 / 止盈标记线
-  orderPrices.forEach((p) => drawKlineHLine(ctx, p, yFor, padLeft, width - padRight, "#6ea8fe", `挂 ${fmtKlinePrice(p)}`));
-  if (Number.isFinite(stopPrice)) drawKlineHLine(ctx, stopPrice, yFor, padLeft, width - padRight, "#ff6f6f", `止损 ${fmtKlinePrice(stopPrice)}`);
-  tpPrices.forEach((p) => drawKlineHLine(ctx, p, yFor, padLeft, width - padRight, "#3fce8a", `盈 ${fmtKlinePrice(p)}`));
+  g.orderPrices.forEach((p) => drawKlineHLine(ctx, p, yFor, padLeft, g.width - padRight, "#6ea8fe", `挂 ${fmtKlinePrice(p)}`));
+  if (Number.isFinite(g.stopPrice)) drawKlineHLine(ctx, g.stopPrice, yFor, padLeft, g.width - padRight, "#ff6f6f", `止损 ${fmtKlinePrice(g.stopPrice)}`);
+  g.tpPrices.forEach((p) => drawKlineHLine(ctx, p, yFor, padLeft, g.width - padRight, "#3fce8a", `盈 ${fmtKlinePrice(p)}`));
 
   // 当前价虚线 + 标签
   const last = candles[candles.length - 1];
@@ -1061,20 +1074,159 @@ function renderKlineChart() {
   ctx.strokeStyle = "#eef2f4";
   ctx.beginPath();
   ctx.moveTo(padLeft, yLast);
-  ctx.lineTo(width - padRight, yLast);
+  ctx.lineTo(g.width - padRight, yLast);
   ctx.stroke();
   ctx.restore();
   ctx.fillStyle = "#eef2f4";
-  ctx.fillRect(width - padRight, yLast - 9, padRight - 4, 18);
+  ctx.fillRect(g.width - padRight, yLast - 9, padRight - 4, 18);
   ctx.fillStyle = "#0c0e11";
   ctx.font = "bold 11px system-ui, sans-serif";
-  ctx.fillText(fmtKlinePrice(last.close), width - padRight + 4, yLast + 4);
+  ctx.fillText(fmtKlinePrice(last.close), g.width - padRight + 4, yLast + 4);
 
   if (els.klineMeta) {
     const chg = ((last.close - candles[0].open) / candles[0].open) * 100;
     els.klineMeta.textContent = `${candles.length} 根 · ${fmtKlinePrice(candles[0].open)} → ${fmtKlinePrice(last.close)} · ${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`;
   }
 }
+
+function klineRoundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function renderKlineCursor() {
+  // 光标层：十字线 + 悬停蜡烛 OHLC + 价格/时间轴标签（鼠标移动只重绘这一层）
+  const overlay = els.klineOverlay;
+  if (!overlay) return;
+  const g = klineGeometry();
+  const ctx = overlay.getContext("2d");
+  ctx.setTransform(g.scale, 0, 0, g.scale, 0, 0);
+  ctx.clearRect(0, 0, g.width, g.height);
+  const candles = g.candles;
+  if (!klineCursor.active || candles.length < 2) return;
+  const index = Math.max(0, Math.min(candles.length - 1, klineCursor.index));
+  const c = candles[index];
+  const x = g.xFor(index);
+  const y = klineCursor.y;
+  const plotBottom = g.height - g.padBottom;
+
+  // 十字虚线
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = "rgba(237,241,245,0.5)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, g.padTop);
+  ctx.lineTo(x, plotBottom);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(g.padLeft, y);
+  ctx.lineTo(g.width - g.padRight, y);
+  ctx.stroke();
+  ctx.restore();
+
+  // 悬停蜡烛高亮描边
+  ctx.strokeStyle = "#eef2f4";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(
+    x - g.candleW / 2 - 1,
+    g.yFor(c.high) - 1,
+    g.candleW + 2,
+    Math.max(2, g.yFor(c.low) - g.yFor(c.high) + 2),
+  );
+
+  // 右侧价格轴标签（跟随鼠标）
+  const priceAtCursor = hiToPrice(g, y);
+  ctx.fillStyle = "#eef2f4";
+  ctx.fillRect(g.width - g.padRight, y - 9, g.padRight - 4, 18);
+  ctx.fillStyle = "#0c0e11";
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.fillText(fmtKlinePrice(priceAtCursor), g.width - g.padRight + 4, y + 4);
+
+  // 底部时间轴标签（吸附蜡烛）
+  const timeText = fmtKlineTime(c.time, klineState.interval);
+  ctx.font = "10px system-ui, sans-serif";
+  const tw = ctx.measureText(timeText).width + 10;
+  ctx.fillStyle = "#eef2f4";
+  ctx.fillRect(x - tw / 2, plotBottom + 2, tw, 18);
+  ctx.fillStyle = "#0c0e11";
+  ctx.fillText(timeText, x - tw / 2 + 5, plotBottom + 15);
+
+  // OHLC tooltip（右上角，跟 TradingView 一致）
+  const rows = [
+    ["时间", fmtKlineTime(c.time, klineState.interval)],
+    ["开", fmtKlinePrice(c.open)],
+    ["高", fmtKlinePrice(c.high)],
+    ["低", fmtKlinePrice(c.low)],
+    ["收", fmtKlinePrice(c.close)],
+    ["量", Number(c.volume).toLocaleString("en-US", { maximumFractionDigits: 0 })],
+  ];
+  const up = c.close >= c.open;
+  const accent = up ? "#3fce8a" : "#ff6f6f";
+  const pad = 8, rowH = 15, w = 92;
+  const h = pad * 2 + rows.length * rowH;
+  const tipX = g.width - g.padRight - w - 10;
+  const tipY = g.padTop + 6;
+  ctx.fillStyle = "rgba(18,21,26,0.94)";
+  ctx.strokeStyle = "rgba(50,59,73,0.9)";
+  ctx.lineWidth = 1;
+  klineRoundRect(ctx, tipX, tipY, w, h, 6);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = accent;
+  ctx.fillRect(tipX, tipY, 3, h);
+  ctx.font = "11px system-ui, sans-serif";
+  rows.forEach(([label, value], i) => {
+    const ly = tipY + pad + 2 + i * rowH;
+    ctx.fillStyle = "#8b96a3";
+    ctx.fillText(label, tipX + 12, ly);
+    ctx.fillStyle = "#eef2f4";
+    ctx.textAlign = "right";
+    ctx.fillText(value, tipX + w - 10, ly);
+    ctx.textAlign = "left";
+  });
+}
+
+function hiToPrice(g, y) {
+  return g.hi - ((y - g.padTop) / g.priceHeight) * (g.hi - g.lo);
+}
+
+function klineCursorFromEvent(event) {
+  const overlay = els.klineOverlay;
+  if (!overlay) return;
+  const rect = overlay.getBoundingClientRect();
+  const clientX = event.touches ? event.touches[0].clientX : event.clientX;
+  const clientY = event.touches ? event.touches[0].clientY : event.clientY;
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  const g = klineGeometry();
+  if (g.candles.length < 2) return;
+  const inPriceArea = x >= g.padLeft && x <= g.width - g.padRight && y >= g.padTop && y <= g.height - g.padBottom;
+  if (!inPriceArea) {
+    if (klineCursor.active) { klineCursor.active = false; renderKlineCursor(); }
+    return;
+  }
+  const index = Math.round(((x - g.padLeft) / g.chartWidth) * (g.candles.length - 1));
+  klineCursor.active = true;
+  klineCursor.index = Math.max(0, Math.min(g.candles.length - 1, index));
+  klineCursor.x = x;
+  klineCursor.y = y;
+  renderKlineCursor();
+}
+
+els.klineOverlay?.addEventListener("mousemove", klineCursorFromEvent);
+els.klineOverlay?.addEventListener("touchstart", klineCursorFromEvent, { passive: true });
+els.klineOverlay?.addEventListener("touchmove", klineCursorFromEvent, { passive: true });
+els.klineOverlay?.addEventListener("mouseleave", () => {
+  if (!klineCursor.active) return;
+  klineCursor.active = false;
+  renderKlineCursor();
+});
 
 let klineRequestSeq = 0;
 
@@ -1088,7 +1240,9 @@ async function fetchKlines(showLoading = false) {
     if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
     if (seq !== klineRequestSeq) return; // 过期响应（用户又切了周期）直接丢弃
     klineState.candles = payload.candles || [];
+    klineCursor.active = false; // 数据更新，光标状态失效，等鼠标再次移动
     renderKlineChart();
+    renderKlineCursor();
   } catch (error) {
     if (seq !== klineRequestSeq) return;
     if (els.klineMeta) els.klineMeta.textContent = "K 线加载失败";
