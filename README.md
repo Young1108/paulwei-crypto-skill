@@ -349,6 +349,8 @@ python3 -m unittest discover -s tests -q
 | 文档 | 内容 |
 |---|---|
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构设计：分层与模块职责、策略体系、运行时架构（自动循环/SSE/Bench）、数据流、关键设计决策（ADR）、扩展指南 |
+| [RUNTIME.md](docs/RUNTIME.md) | 后台运行逻辑：出单判断链路（7 道关卡）、自动循环/熔断/机器人模式、**是否需要 Agent**（当前纯规则引擎，Agent 只适合未来解释层） |
+| [TECH_DECISIONS.md](docs/TECH_DECISIONS.md) | 技术选型：http.server vs FastAPI、**SSE vs WebSocket**、REST vs 行情流、前端框架、存储；各决策的迁移触发条件与路径 |
 | [DATA_MODEL.md](docs/DATA_MODEL.md) | 数据模型：账本结构、设置、Plan/Order/Position/Trade 对象、复盘自包含链路、迁移策略 |
 | [API.md](docs/API.md) | API 契约：全部 GET/POST 端点、请求/响应示例、SSE 事件格式、错误约定 |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | 部署运维：快速启动、launchd 常驻、升级流程、故障排查手册、备份恢复 |

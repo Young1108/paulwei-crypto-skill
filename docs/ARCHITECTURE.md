@@ -331,6 +331,8 @@ plan ──▶ order ──▶ position ──▶ trade
 
 ## 6. 关键设计决策（ADR）
 
+> 完整的技术选型论证（SSE vs WebSocket、http.server vs FastAPI、REST vs 行情流等）与迁移触发条件见 [TECH_DECISIONS.md](TECH_DECISIONS.md)；后台判断执行逻辑见 [RUNTIME.md](RUNTIME.md)。下表是决策速览：
+
 | 决策 | 选择 | 理由 | 代价 / 缓解 |
 |---|---|---|---|
 | 依赖策略 | 纯标准库 + 原生前端 | 零安装即用、单文件可审、`npx skills add` 后直接跑 | 无类型提示 → 靠 86 用例兜底 |

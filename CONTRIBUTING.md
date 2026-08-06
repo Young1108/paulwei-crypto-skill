@@ -140,6 +140,8 @@ python3 -m unittest discover -s tests -q
 | 文档 | 什么时候必须更新 |
 |---|---|
 | `docs/ARCHITECTURE.md` | 分层/模块/运行时架构、策略体系、数据流、设计决策变化 |
+| `docs/RUNTIME.md` | 出单判断链路、自动循环/熔断/机器人模式、Agent 定位变化 |
+| `docs/TECH_DECISIONS.md` | 技术栈/框架/推送方式选型变化（如迁 FastAPI、切 WebSocket） |
 | `docs/DATA_MODEL.md` | 账本字段、settings、Plan/Order/Position/Trade 结构、迁移逻辑变化 |
 | `docs/API.md` | 新增/修改/删除 HTTP 端点、SSE 事件格式、响应结构变化 |
 | `docs/DEPLOYMENT.md` | 启动方式、常驻方案、环境变量、故障排查相关内容变化 |

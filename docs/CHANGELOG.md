@@ -6,6 +6,12 @@
 
 ## [Unreleased] — 2026-08-07
 
+### Added — 技术选型与运行逻辑文档
+
+- 新增 `docs/TECH_DECISIONS.md`：完整技术栈选择论证——http.server vs FastAPI、**SSE vs WebSocket**（为什么单向推送选 SSE、何时该切 WS）、REST 轮询 vs WebSocket 行情流、前端原生 vs 框架、单 JSON vs SQLite；每项给出迁移触发条件与迁移路径
+- 新增 `docs/RUNTIME.md`：后台运行逻辑全解——出单判断链路（暂停→日损锁定→单方向→冷却→分析→策略 7 道关卡）、自动循环生命周期、熔断、机器人模式、**是否需要 Agent** 专章（结论：当前纯规则引擎不需要也不建议引入；Agent 只适合未来做解释层，且须与交易执行路径隔离）
+- README 文档索引补充两份新文档；ARCHITECTURE §6 ADR 链接到 TECH_DECISIONS
+
 ### Added — 阶段 3：实时推送 + 多策略并行
 
 - **SSE 实时状态推送**（`/api/events`）
