@@ -110,6 +110,46 @@
               <span>练习模式</span>
               <small>放宽出单，方便练挂单流程</small>
             </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeMeanrev" value="meanrev">
+              <span>均值回归</span>
+              <small>短线超买挂空，等回落向均线</small>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeTrend" value="trend">
+              <span>趋势跟随</span>
+              <small>双均线弱势 + 4h 下降，回抽挂空</small>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeBreakout" value="breakout">
+              <span>突破做空</span>
+              <small>临近或跌破 30 日低点时挂空</small>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeGrid" value="grid">
+              <span>做空网格</span>
+              <small>震荡市分批挂空（高风险练习）</small>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeFunding" value="funding">
+              <span>资金费率偏向</span>
+              <small>多头持续付费过热 + 价格承压挂空</small>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeVolume" value="volume">
+              <span>缩量反弹空</span>
+              <small>缩量反弹=动能衰竭，均线压力挂空</small>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeWeekly" value="weekly">
+              <span>周线共振空</span>
+              <small>周线下降 + 日线弱势共振挂空</small>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="strategyMode" id="modeCombo" value="combo">
+              <span>多因子共振</span>
+              <small>结构/费率/量能/周线 ≥2 确认出单</small>
+            </label>
           </div>
         </div>
 
@@ -233,6 +273,14 @@
               <select id="strategyModeSelect">
                 <option value="strict">strict · 严格</option>
                 <option value="practice">practice · 练习</option>
+                <option value="meanrev">meanrev · 均值回归</option>
+                <option value="trend">trend · 趋势跟随</option>
+                <option value="breakout">breakout · 突破做空</option>
+                <option value="grid">grid · 做空网格</option>
+                <option value="funding">funding · 资金费率偏向</option>
+                <option value="volume">volume · 缩量反弹空</option>
+                <option value="weekly">weekly · 周线共振空</option>
+                <option value="combo">combo · 多因子共振</option>
               </select>
             </label>
             <div class="field">
@@ -241,6 +289,32 @@
             </div>
           </div>
         </details>
+      </section>
+
+      <section class="panel" id="klinePanel">
+        <div class="section-head">
+          <h2>实时 K 线</h2>
+          <div class="section-actions">
+            <div class="interval-switch" id="intervalSwitch">
+              <button type="button" data-interval="Min1">1分</button>
+              <button type="button" data-interval="Min5">5分</button>
+              <button type="button" data-interval="Min60" class="active">1时</button>
+              <button type="button" data-interval="Hour4">4时</button>
+              <button type="button" data-interval="Day1">日</button>
+            </div>
+          </div>
+        </div>
+        <div class="kline-body">
+          <canvas id="klineCanvas" width="960" height="380"></canvas>
+          <div class="kline-legend">
+            <span><i class="dot dot-ma7"></i>MA7</span>
+            <span><i class="dot dot-ma14"></i>MA14</span>
+            <span><i class="dot dot-order"></i>挂单</span>
+            <span><i class="dot dot-stop"></i>止损</span>
+            <span><i class="dot dot-tp"></i>止盈</span>
+            <span class="kline-meta" id="klineMeta">--</span>
+          </div>
+        </div>
       </section>
 
       <div class="duo-grid">
@@ -428,11 +502,19 @@
               <p>策略用的是<strong>限价挂单等价格</strong>，不是市价追单。挂单价离现价较远时，会一直等到价格靠近才模拟成交。这是正常现象。</p>
             </details>
             <details class="faq">
-              <summary>严格模式和练习模式有什么区别？</summary>
+              <summary>严格模式和练习模式有什么区别？新增的策略怎么选？</summary>
               <p>
                 <strong>严格模式</strong>：贴近魏神风格，破位/双均线弱势/4h 下降/靠近压力区等条件不够就观望。
-                <strong>练习模式</strong>：放宽确认，甚至可生成演示限价空单，方便你走完「确认→成交」流程；计划上会标明 practice。
-                两种都是 Paper 模拟，不接真钱。
+                <strong>练习模式</strong>：放宽确认，方便走完「确认→成交」流程，计划标 practice。
+                另外还内置八种参考推特开源社区（Freqtrade/Hummingbot 等）的限价做空策略：
+                <strong>均值回归</strong>（短线超买挂空等回落）、<strong>趋势跟随</strong>（双均线弱势回抽挂空）、
+                <strong>突破做空</strong>（海龟式：临近或跌破 30 日低点挂空）、<strong>做空网格</strong>（震荡市分批挂空，高风险练习型）、
+                <strong>资金费率偏向</strong>（多头持续付费过热+价格承压挂空）、<strong>缩量反弹空</strong>（缩量反弹=动能衰竭）、
+                <strong>周线共振空</strong>（周线下降+日线弱势共振）。
+                前四种基于价格/均线/结构，后三种分别驱动资金费率、量能、周线三个独立因子。
+                另有<strong>多因子共振</strong>（combo）：价格结构/资金费率/量能/周线四个维度至少 2 个同时确认才出单，
+                对应魏神「三维共振入场」理念，多个正交因子同向时胜率更高。
+                所有策略都走限价挂单 + 0.5% 风险 + 3x 杠杆上限的同一套风控，只是入场条件不同。
               </p>
             </details>
             <details class="faq">

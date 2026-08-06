@@ -79,6 +79,9 @@ const els = {
   equitySnapshotsView: document.querySelector("#equitySnapshotsView"),
   equityCurveCanvas: document.querySelector("#equityCurveCanvas"),
   equityCurveText: document.querySelector("#equityCurveText"),
+  klineCanvas: document.querySelector("#klineCanvas"),
+  intervalSwitch: document.querySelector("#intervalSwitch"),
+  klineMeta: document.querySelector("#klineMeta"),
   logView: document.querySelector("#logView"),
 };
 
@@ -441,21 +444,40 @@ function setNextStep(status) {
   els.scanBtn.classList.add("primary");
 }
 
+const STRATEGY_MODE_TEXT = {
+  strict: "严格模式 · 条件不够就观望（默认）",
+  practice: "练习模式 · 放宽出单，计划会标注 practice",
+  meanrev: "均值回归 · 短线超买挂空，等回落向均线",
+  trend: "趋势跟随 · 双均线弱势 + 4h 下降，回抽挂空",
+  breakout: "突破做空 · 临近或跌破 30 日低点时挂空",
+  grid: "做空网格 · 震荡市分批挂空（高风险练习）",
+  funding: "资金费率偏向 · 多头持续付费过热 + 价格承压挂空",
+  volume: "缩量反弹空 · 缩量反弹=动能衰竭，均线压力挂空",
+  weekly: "周线共振空 · 周线下降 + 日线弱势共振挂空",
+  combo: "多因子共振 · 结构/费率/量能/周线 ≥2 确认挂空（三维共振）",
+};
+
+const STRATEGY_MODE_VALUES = ["strict", "practice", "meanrev", "trend", "breakout", "grid", "funding", "volume", "weekly", "combo"];
+
+function checkedStrategyMode() {
+  const checked = document.querySelector('input[name="strategyMode"]:checked');
+  return checked?.value || "strict";
+}
+
 function currentStrategyMode() {
-  if (els.modePractice?.checked) return "practice";
+  const fromRadio = checkedStrategyMode();
+  if (fromRadio && fromRadio !== "strict") return fromRadio;
   if (els.strategyModeSelect?.value) return els.strategyModeSelect.value;
   return "strict";
 }
 
 function setStrategyModeUI(mode) {
-  const value = mode === "practice" ? "practice" : "strict";
-  if (els.modeStrict) els.modeStrict.checked = value === "strict";
-  if (els.modePractice) els.modePractice.checked = value === "practice";
+  const value = STRATEGY_MODE_VALUES.includes(mode) ? mode : "strict";
+  const radio = document.querySelector(`input[name="strategyMode"][value="${value}"]`);
+  if (radio) radio.checked = true;
   if (els.strategyModeSelect) els.strategyModeSelect.value = value;
   if (els.strategyModeText) {
-    els.strategyModeText.textContent = value === "practice"
-      ? "练习模式 · 放宽出单，计划会标注 practice"
-      : "严格模式 · 条件不够就观望（默认）";
+    els.strategyModeText.textContent = STRATEGY_MODE_TEXT[value] || STRATEGY_MODE_TEXT.strict;
   }
 }
 
@@ -538,7 +560,7 @@ function renderStatus(status) {
   latestStatus = status;
   const settings = status.settings || {};
   const mode = status.strategy_mode || settings.strategy_mode || "strict";
-  if (document.activeElement !== els.modeStrict && document.activeElement !== els.modePractice) {
+  if (document.activeElement?.name !== "strategyMode") {
     setStrategyModeUI(mode);
   }
   if (document.activeElement !== els.proposalCooldownInput) {
@@ -607,12 +629,18 @@ function renderSimplePlan(plan) {
   const entries = (plan.entries || []).map((entry) => `${entry.price} / ${entry.contracts}张`).join("；");
   const tps = (plan.take_profits || []).map((tp) => fmt(tp.price, 1)).join(" / ");
   const practiceTag = plan.practice ? " · 练习/演示" : "";
+  const multiplier = Number(plan.risk_multiplier || 1);
+  const confluence = plan.setup_checklist?.flags?.confluence;
+  const confluenceTag = Number.isFinite(Number(confluence))
+    ? `<div class="confluence-tag">多因子共振 ${confluence}/4${multiplier > 1 ? ` · 风险比例 ×${multiplier}` : ""}</div>`
+    : (multiplier > 1 ? `<div class="confluence-tag">风险比例 ×${multiplier}</div>` : "");
   return `
     <article class="simple-card">
       <div class="headline-row">
         <strong>做空草案（待你确认）${practiceTag}</strong>
         <span>${escapeHtml(plan.plan_id)}</span>
       </div>
+      ${confluenceTag}
       <div class="big-risk">最大模拟亏损 ${fmt(plan.max_loss_usdt, 2)} U</div>
       <div class="simple-list">
         <p><span>模式</span>${escapeHtml(plan.strategy_mode || "--")}${plan.practice ? "（放宽）" : ""}</p>
@@ -861,6 +889,216 @@ function renderEquityCurve(snapshots) {
   els.equityCurveText.textContent = `${points.length} 个快照 · ${fmt(startEquity, 4)} U → ${fmt(endEquity, 4)} U · ${change >= 0 ? "+" : ""}${fmt(change, 4)} U`;
 }
 
+/* ---------- 实时 K 线蜡烛图 ---------- */
+
+const klineState = { interval: "Min60", candles: [] };
+
+function fmtKlinePrice(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "--";
+  return number >= 1000
+    ? number.toLocaleString("en-US", { maximumFractionDigits: 1 })
+    : number.toFixed(2);
+}
+
+function fmtKlineTime(ms, interval) {
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const md = `${d.getMonth() + 1}-${d.getDate()}`;
+  if (interval === "Day1" || interval === "Week1") return md;
+  if (interval === "Hour4") return `${md} ${hh}时`;
+  return `${hh}:${mm}`;
+}
+
+function drawKlineMA(ctx, candles, period, xFor, yFor, color) {
+  if (candles.length < period) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  let started = false;
+  for (let i = period - 1; i < candles.length; i += 1) {
+    let sum = 0;
+    for (let j = i - period + 1; j <= i; j += 1) sum += candles[j].close;
+    const x = xFor(i);
+    const y = yFor(sum / period);
+    if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawKlineHLine(ctx, price, yFor, x1, x2, color, label) {
+  const y = yFor(price);
+  ctx.save();
+  ctx.setLineDash([6, 4]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x1, y);
+  ctx.lineTo(x2, y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  ctx.font = "10px system-ui, sans-serif";
+  ctx.fillText(label, x1 + 4, y - 4);
+  ctx.restore();
+}
+
+function renderKlineChart() {
+  const canvas = els.klineCanvas;
+  if (!canvas) return;
+  const candles = klineState.candles || [];
+  const ctx = canvas.getContext("2d");
+  const width = canvas.clientWidth || canvas.width;
+  const height = canvas.clientHeight || canvas.height;
+  const scale = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.floor(width * scale) || canvas.height !== Math.floor(height * scale)) {
+    canvas.width = Math.floor(width * scale);
+    canvas.height = Math.floor(height * scale);
+  }
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#12151a";
+  ctx.fillRect(0, 0, width, height);
+
+  if (candles.length < 2) {
+    ctx.fillStyle = "#8b96a3";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.fillText("K 线数据加载中…", 18, Math.round(height / 2));
+    return;
+  }
+
+  const padLeft = 10, padRight = 62, padTop = 14, padBottom = 46;
+  const volHeight = Math.round((height - padTop - padBottom) * 0.16);
+  const priceHeight = height - padTop - padBottom - volHeight - 8;
+  const chartWidth = width - padLeft - padRight;
+
+  // 挂单 / 止损 / 止盈标记线（来自最新状态）
+  const orderPrices = (latestStatus?.open_orders || []).map((o) => Number(o.price)).filter(Number.isFinite);
+  const position = latestStatus?.position;
+  const stopPrice = position ? Number(position.stop_loss) : null;
+  const tpPrices = position
+    ? (position.take_profits || []).map((t) => Number(t?.price ?? t)).filter(Number.isFinite)
+    : [];
+
+  let lo = Infinity;
+  let hi = -Infinity;
+  candles.forEach((c) => { lo = Math.min(lo, c.low); hi = Math.max(hi, c.high); });
+  [...orderPrices, stopPrice, ...tpPrices].forEach((p) => {
+    if (Number.isFinite(p)) { lo = Math.min(lo, p); hi = Math.max(hi, p); }
+  });
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) hi = lo + 1;
+  const rangePad = (hi - lo) * 0.06;
+  lo -= rangePad;
+  hi += rangePad;
+
+  const xFor = (i) => padLeft + ((i + 0.5) / candles.length) * chartWidth;
+  const yFor = (v) => padTop + ((hi - v) / (hi - lo)) * priceHeight;
+  const candleW = Math.max(1, (chartWidth / candles.length) * 0.62);
+
+  // 网格 + 右侧价格轴
+  ctx.strokeStyle = "#262d38";
+  ctx.fillStyle = "#8b96a3";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i += 1) {
+    const v = lo + ((hi - lo) * i) / 4;
+    const y = yFor(v);
+    ctx.beginPath();
+    ctx.moveTo(padLeft, y);
+    ctx.lineTo(width - padRight, y);
+    ctx.stroke();
+    ctx.fillText(fmtKlinePrice(v), width - padRight + 6, y + 3);
+  }
+
+  // 底部时间轴
+  const timeStep = Math.max(1, Math.floor(candles.length / 5));
+  for (let i = 0; i < candles.length; i += timeStep) {
+    ctx.fillText(fmtKlineTime(candles[i].time, klineState.interval), xFor(i) - 14, height - padBottom + 16);
+  }
+
+  // 成交量柱（底部小区，淡色）
+  const maxVol = Math.max(...candles.map((c) => c.volume), 1);
+  candles.forEach((c, i) => {
+    const up = c.close >= c.open;
+    const vh = (c.volume / maxVol) * volHeight;
+    ctx.fillStyle = up ? "rgba(63,206,138,0.26)" : "rgba(255,111,111,0.26)";
+    ctx.fillRect(xFor(i) - candleW / 2, height - padBottom - vh, candleW, vh);
+  });
+
+  // 蜡烛（绿涨红跌，与权益曲线一致）
+  candles.forEach((c, i) => {
+    const x = xFor(i);
+    const up = c.close >= c.open;
+    const color = up ? "#3fce8a" : "#ff6f6f";
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, yFor(c.high));
+    ctx.lineTo(x, yFor(c.low));
+    ctx.stroke();
+    const bodyTop = yFor(Math.max(c.open, c.close));
+    const bodyH = Math.max(1, yFor(Math.min(c.open, c.close)) - bodyTop);
+    ctx.fillRect(x - candleW / 2, bodyTop, candleW, bodyH);
+  });
+
+  // 均线
+  drawKlineMA(ctx, candles, 7, xFor, yFor, "#f0b90b");
+  drawKlineMA(ctx, candles, 14, xFor, yFor, "#b37feb");
+
+  // 挂单 / 止损 / 止盈标记线
+  orderPrices.forEach((p) => drawKlineHLine(ctx, p, yFor, padLeft, width - padRight, "#6ea8fe", `挂 ${fmtKlinePrice(p)}`));
+  if (Number.isFinite(stopPrice)) drawKlineHLine(ctx, stopPrice, yFor, padLeft, width - padRight, "#ff6f6f", `止损 ${fmtKlinePrice(stopPrice)}`);
+  tpPrices.forEach((p) => drawKlineHLine(ctx, p, yFor, padLeft, width - padRight, "#3fce8a", `盈 ${fmtKlinePrice(p)}`));
+
+  // 当前价虚线 + 标签
+  const last = candles[candles.length - 1];
+  const yLast = yFor(last.close);
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = "#eef2f4";
+  ctx.beginPath();
+  ctx.moveTo(padLeft, yLast);
+  ctx.lineTo(width - padRight, yLast);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = "#eef2f4";
+  ctx.fillRect(width - padRight, yLast - 9, padRight - 4, 18);
+  ctx.fillStyle = "#0c0e11";
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.fillText(fmtKlinePrice(last.close), width - padRight + 4, yLast + 4);
+
+  if (els.klineMeta) {
+    const chg = ((last.close - candles[0].open) / candles[0].open) * 100;
+    els.klineMeta.textContent = `${candles.length} 根 · ${fmtKlinePrice(candles[0].open)} → ${fmtKlinePrice(last.close)} · ${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`;
+  }
+}
+
+async function fetchKlines() {
+  // 静默拉取：不经过 api()，避免每次刷新闪禁操作按钮
+  try {
+    const response = await fetch(`/api/klines?interval=${klineState.interval}&limit=120`);
+    const payload = await response.json();
+    if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
+    klineState.candles = payload.candles || [];
+    renderKlineChart();
+  } catch (error) {
+    if (els.klineMeta) els.klineMeta.textContent = "K 线加载失败";
+    log("K线加载失败", { message: error.message });
+  }
+}
+
+els.intervalSwitch?.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    els.intervalSwitch.querySelectorAll("button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    klineState.interval = btn.dataset.interval;
+    fetchKlines();
+  });
+});
+
 async function refreshStatus(label = "状态") {
   const status = await api("/api/status");
   renderStatus(status);
@@ -1050,7 +1288,7 @@ async function onStrategyModeChange(mode) {
   setStrategyModeUI(mode);
   try {
     const payload = await saveStrategySettings({ strategy_mode: mode });
-    toast(mode === "practice" ? "已切换到练习模式。" : "已切换到严格模式。", "ok");
+    toast(`已切换到${STRATEGY_MODE_TEXT[mode]?.split(" ·")[0] || "新策略"}。`, "ok");
     log("切换策略模式", payload);
     await refreshStatus("模式切换后");
   } catch (_error) {
@@ -1058,11 +1296,10 @@ async function onStrategyModeChange(mode) {
   }
 }
 
-els.modeStrict?.addEventListener("change", () => {
-  if (els.modeStrict.checked) onStrategyModeChange("strict");
-});
-els.modePractice?.addEventListener("change", () => {
-  if (els.modePractice.checked) onStrategyModeChange("practice");
+document.querySelectorAll('input[name="strategyMode"]').forEach((radio) => {
+  radio.addEventListener("change", () => {
+    if (radio.checked) onStrategyModeChange(radio.value);
+  });
 });
 els.strategyModeSelect?.addEventListener("change", () => {
   onStrategyModeChange(els.strategyModeSelect.value || "strict");
@@ -1094,8 +1331,10 @@ refreshStatus("启动状态").catch(() => {
   toast("无法连接本地服务。请确认 paper_server 已启动。", "error");
 });
 refreshBackups("启动备份列表").catch(() => {});
+fetchKlines();
 window.addEventListener("resize", () => {
   if (latestStatus) renderEquityCurve(latestStatus.equity_snapshots || []);
+  renderKlineChart();
 });
 
 // 每秒心跳：倒计时到 0 自动刷新；标签页隐藏时暂停，回来立即补一次
@@ -1105,11 +1344,13 @@ setInterval(() => {
   renderConnectionPill();
   if (refreshCountdown === 0) {
     refreshStatus("自动刷新").catch(() => {});
+    fetchKlines();
   }
 }, 1000);
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && connectionState === "ok" && refreshCountdown < AUTO_REFRESH_SECONDS - 2) {
     refreshStatus("回到前台刷新").catch(() => {});
+    fetchKlines();
   }
 });

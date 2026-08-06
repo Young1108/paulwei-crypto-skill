@@ -4,236 +4,353 @@
 
 Paul Wei 是 BitMEX 官方 Hall of Legends 认证交易员，6 年公开实盘：173,058 笔成交，最新调整后财富 52x（相对 2020 年初始基准）。
 
+本仓库提供一个**纯本地、零真实资金**的 BTC 永续合约**模拟交易练习器**：用真实公开行情驱动，在本地账本上练「出计划 → 挂限价单 → 等成交 → 看盈亏」的完整流程，内置 10 种可切换的做空策略与多因子共振仓位管理。
+
 ---
 
-## 安装
+## 目录
 
-```bash
-npx skills add https://github.com/hanniballei/paulwei-crypto-skill
+- [核心特性](#核心特性)
+- [架构与模块](#架构与模块)
+- [策略体系](#策略体系)
+- [快速开始](#快速开始)
+- [CLI 命令参考](#cli-命令参考)
+- [Web API 参考](#web-api-参考)
+- [前端控制台](#前端控制台)
+- [风控规则](#风控规则)
+- [数据来源与代理](#数据来源与代理)
+- [测试](#测试)
+- [Paul Wei 的交易风格](#paul-wei-的交易风格)
+- [项目边界](#项目边界)
+
+---
+
+## 核心特性
+
+- **纯 Paper 模拟**：账本只写本地 `data/paper_state.json`，不连接真实账户、不需要 API Key、不下真实订单
+- **10 种做空策略**：从价格结构到资金费率/量能/周线多因子，再到多因子共振组合
+- **三维共振仓位**：共振因子越多，仓位越大（0.5% → 1.0% 硬上限内），对应魏神「三维共振入场」理念
+- **实时 K 线可视化**：手绘 canvas 蜡烛图（零第三方依赖），叠加均线、成交量、挂单/止损/止盈标记线
+- **完整风控**：单笔标准风险 0.5%、最大 1%、杠杆上限 3x、日内亏损 2% 锁定
+- **自动运行**：支持 Tick/Scan 自动循环，运行前自检 + 连续错误熔断
+- **CLI + Web 双入口**：命令行批处理 + 本地 Web 控制台
+
+---
+
+## 架构与模块
+
+按软件工程脚手架拆分，交易引擎是一个分层的 Python 包 `scripts/paper/`，替代早期的单体脚本。
+
+### 目录结构
+
+```
+paulwei-crypto-skill/
+├── README.md
+├── SKILL.md                      # skill 定义
+├── scripts/
+│   ├── paper/                    # ★ 交易引擎包（核心）
+│   │   ├── __init__.py           # 聚合导出公共 API（兼容门面）
+│   │   ├── constants.py          # 常量配置 + PaperBotError
+│   │   ├── utils.py              # 时间/格式化/校验/数学 helper
+│   │   ├── state.py              # 账本状态：加载/保存/迁移/初始化 + 备份
+│   │   ├── control.py            # 风控与交易控制：冷却/暂停/取消/日损锁定
+│   │   ├── market.py             # 行情获取：MEXC 行情、多周期 K 线、analyze 调用
+│   │   ├── checklist.py          # 做空条件结构化评估（UI 展示差哪条）
+│   │   ├── strategies/           # 策略子包
+│   │   │   ├── __init__.py       # 策略注册与分发（choose_short_setup）
+│   │   │   ├── base.py           # 公共构件：checklist 组装、placeable/wait payload
+│   │   │   ├── classic.py        # strict / practice（价格结构综合判断）
+│   │   │   ├── price.py          # meanrev / trend / breakout / grid
+│   │   │   ├── factors.py        # funding / volume / weekly
+│   │   │   └── combo.py          # 多因子共振 + 共振强度联动仓位
+│   │   ├── plan.py               # 交易计划构建：分档、止损止盈、仓位计算
+│   │   ├── execution.py          # 撮合与持仓执行：成交、止盈止损、权益快照
+│   │   ├── reporting.py          # 绩效与状态报表
+│   │   ├── preflight.py          # 运行前自检
+│   │   ├── commands.py           # CLI 子命令实现
+│   │   └── cli.py                # 命令行入口（argparse）
+│   ├── paper_bot.py              # 兼容门面：re-export paper 包 + CLI 入口
+│   ├── paper_server.py           # 本地 Web 服务（HTTP API + 静态前端）
+│   ├── analyze.py                # 市场结构分析（独立脚本）
+│   └── calibrate_short_setup.py  # 策略标定脚本
+├── web/                          # 前端控制台（原生 HTML/CSS/JS，零依赖）
+│   ├── index.html
+│   ├── styles.css
+│   └── app.js
+├── tests/                        # 测试套件（unittest，77 用例）
+│   ├── test_paper_bot.py
+│   └── test_paper_server.py
+├── data/                         # 本地账本（gitignore，不入库）
+├── references/                   # 标定数据
+└── docs/                         # 策略文档
 ```
 
-**前提条件**：
+### 分层职责
+
+| 层 | 模块 | 职责 |
+|---|---|---|
+| **基础层** | `constants` / `utils` / `state` | 常量、工具函数、账本读写与备份，无业务逻辑 |
+| **数据层** | `market` | MEXC 公共行情、K 线、analyze 调用，唯一的外部数据源入口 |
+| **风控层** | `control` | 冷却、暂停/恢复、取消、日损锁定、订单查询 |
+| **策略层** | `checklist` + `strategies/` | 条件评估与 10 种策略的入场判断 |
+| **计划层** | `plan` | 把策略信号转成可执行的分档限价计划 |
+| **执行层** | `execution` | K 线撮合、止盈止损、权益快照 |
+| **报表层** | `reporting` | 绩效统计、风控摘要、状态载荷 |
+| **接口层** | `commands` / `cli` / `paper_server` | CLI 子命令与 Web API |
+
+**依赖方向严格自上而下**（接口层 → 报表/执行 → 计划 → 策略 → 风控 → 数据 → 基础），无循环依赖。
+
+### 兼容性说明
+
+`scripts/paper_bot.py` 现在是**兼容门面**：内部 `from paper import *`，对外保持原有的 `import paper_bot` 与 CLI 用法不变。所有历史调用方（测试、Web 服务、文档命令）零改动。
+
+---
+
+## 策略体系
+
+所有策略**只做 BTC 做空**、**只用限价挂单**（不追价）、**共享同一套风控**（0.5% 风险 / 3x 杠杆上限 / 日损 2% 锁定），区别仅在入场条件。通过前端「策略模式」卡片或 CLI `--strategy-mode` 切换。
+
+### 价格结构驱动（classic / price）
+
+| 模式 | 名称 | 入场逻辑 |
+|---|---|---|
+| `strict` | 严格模式 | 魏神风格：破位/双均线弱势/4h 下降/靠近压力区综合确认，不够就观望 |
+| `practice` | 练习模式 | 放宽确认，用于熟悉挂单流程，计划标注 practice |
+| `meanrev` | 均值回归 | 短线超买（偏离 MA7 ≥ +2%）且 4h 非上升 → 上方挂空等回落 |
+| `trend` | 趋势跟随 | 双均线下方 + 4h 下降 + 回抽空间 ≤1.5% → 回抽 MA7 挂空 |
+| `breakout` | 突破做空 | 海龟式：临近或跌破 30 日低点 → 破位反抽区挂空 |
+| `grid` | 做空网格 | 4h 震荡 + 30 日区间 ≥4% → 区间上半部分批挂空（高风险练习型） |
+
+### 独立因子驱动（factors）
+
+| 模式 | 名称 | 入场逻辑 | 独立因子 |
+|---|---|---|---|
+| `funding` | 资金费率偏向 | 多头持续付费过热（8期均值 ≥+0.05%）+ 价格承压 → 挂空 | 资金费率 |
+| `volume` | 缩量反弹空 | 量比 <0.7（缩量）+ 反弹至均线压力 → 动能衰竭挂空 | 量能 |
+| `weekly` | 周线共振空 | 周线下降 + 日线弱势（MA14 下方偏离 ≤1%）→ 反抽挂空 | 周线 |
+
+### 多因子组合（combo）
+
+| 模式 | 名称 | 入场逻辑 |
+|---|---|---|
+| `combo` | 多因子共振 | 价格结构/资金费率/量能/周线 4 维至少 2 个同时确认 → 挂空 |
+
+**共振强度联动仓位**（对应「三维共振才加大仓位」）：
+
+| 共振因子数 | 风险比例 | 说明 |
+|---|---|---|
+| 2 个 | 0.5%（标准） | 基础仓位 |
+| 3 个 | 0.75% | 共振增强 |
+| 4 个 | 1.0%（硬上限） | 满共振，顶到单笔上限 |
+
+> 即便满共振也**绝不突破 1% 单笔风险硬上限**——加仓是在风控框架内用满额度，不是突破风控。4h 强上升趋势为硬过滤，任何共振都不逆势做空。
+
+---
+
+## 快速开始
+
+### 环境要求
+
 - Python 3.6+（系统通常已有）
-- 无需安装任何 Python 第三方库，无需 Binance API Key
+- **无需安装任何 Python 第三方库**，无需 Binance API Key
 
-**代理说明**：
-- 命令行 Python 进程只可靠读取 `HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 等标准环境变量，不一定继承系统或客户端的“全局代理”。
-- 仅在合规网络和合规市场数据访问条件下配置代理；不要使用代理绕过交易所、地区、KYC 或服务条款限制。
+### 命令行（CLI）
 
----
-
-## 支持的品种
-
-支持常见 **USDT 永续/Swap 合约**。脚本会并发竞速 MEXC、Bitget、Binance USDT-M、OKX SWAP、Bybit USDT linear 公共行情，使用最快返回完整有效数据的合规数据源。
-
-BTC / ETH / SOL / BNB / XRP / DOGE / ADA / AVAX / LINK / DOT … 及 400+ 其他合约品种。
-
-输入品种时，中英文均可识别：
-- `btc` / `BTC` / `bitcoin` / `比特币` → BTCUSDT
-- `eth` / `以太坊` → ETHUSDT
-- `sol` / `solana` → SOLUSDT
-
----
-
-## 三个核心场景
-
-### 场景一：市场结构分析
-
-了解某个币种当前处于什么位置。
-
-**触发示例**：
-```
-分析一下BTC行情
-SOL 现在怎样
-ETH 市场结构
-analyze DOGE
-```
-
-**输出内容**：
-- 当前价格 & 24h 涨跌幅
-- MA7 / MA14 / MA30 均线状态及偏离度（核心判断依据）
-- 30日高低区间 & ATR14 日均波幅
-- 关键支撑/阻力价位（枢轴点）
-- 4小时近期结构（上升 / 下降 / 震荡）
-- 资金费率偏向（多头付费 vs 空头付费）
-- **周线背景**：周线趋势方向 + 周线MA30偏离（识别日周背离）
-- **关键整数价位**：自动识别主要/次要心理价位 + 配套挂单建议
-- **综合评分**：做多/做空适宜度（★1-5）+ 主要依据 + 一句话操作建议
-- 做多/做空关注区综合判断
-
-### 场景二：交易策略制定
-
-把方向判断转化为可执行的入场、仓位和出场计划。
-
-**触发示例**：
-```
-我想做多BTC，帮我制定策略
-我账户1万，怎么买SOL
-帮我规划一个ETH多单
-plan a BTC long for $50k account
-```
-
-**输出内容**：
-- 等待入场区间 & 依据
-- 分3批挂单的具体价位（含末三位心理整数）
-- 按账户规模计算的仓位大小（标准风险 0.5% 账户净值）
-- 多档止损距离对应的名义仓位和杠杆
-- 分批减仓计划 & 结构失效清仓条件
-
-### 场景三：交易/策略评估
-
-检查你的交易方案是否符合 Paul Wei 的风险框架。
-
-**触发示例**：
-```
-我打算用10x杠杆全仓做多，帮我看看合不合适
-check my trade: long BTC at 95k, stop at 92k, size 3%
-这笔交易合理吗：做多SOL，入场180，止损170，仓位20%账户
-```
-
-**输出内容**：
-- 6条红线校验（任意一条触发即高危）
-- 7条警告校验
-- 最佳实践清单
-- 综合风险等级 & 执行建议
-- 改良方案（保留方向，调整执行）
-
-### 场景四：BTC Paper 合约机器人
-
-用真实 MEXC BTC_USDT 行情模拟合约交易，不连接真实账户，不需要 API Key，不下真实订单。
-
-**命令示例**：
 ```bash
+# 初始化 500U 模拟账户
 python3 scripts/paper_bot.py init --balance 500
-python3 scripts/paper_bot.py backups
-python3 scripts/paper_bot.py settings --proposal-cooldown-seconds 900
-python3 scripts/paper_bot.py preflight --mode scan
-python3 scripts/paper_bot.py propose --symbol BTCUSDT --side short
+
+# 扫描一次：刷新行情 + 尝试生成做空计划（新手首选）
 python3 scripts/paper_bot.py scan --symbol BTCUSDT --side short
-python3 scripts/paper_bot.py place --plan-id <PLAN_ID>
-python3 scripts/paper_bot.py pause --reason manual_review
-python3 scripts/paper_bot.py resume --reason manual_review_done
-python3 scripts/paper_bot.py cancel --all
-python3 scripts/paper_bot.py tick
+
+# 查看状态
 python3 scripts/paper_bot.py status
 ```
 
-**本地前端**：
+### 本地 Web 控制台（推荐）
+
 ```bash
 python3 scripts/paper_server.py --host 127.0.0.1 --port 8787
 ```
 
 然后打开 [http://127.0.0.1:8787](http://127.0.0.1:8787)。
 
-需要隔离演练账本时可以指定独立路径：
+隔离演练账本可指定独立路径：
+
 ```bash
-python3 scripts/paper_server.py --host 127.0.0.1 --port 8787 --state-path /private/tmp/btc-paper-demo.json
+python3 scripts/paper_server.py --host 127.0.0.1 --port 8787 --state-path /tmp/btc-paper-demo.json
 ```
 
-界面按最小流程使用：
-1. 需要重开模拟时点“重置 500U 模拟账户”；若旧账本存在，系统会先备份到 `backups/`。
-2. 点“生成做空草案”，系统会判断是否值得模拟；也可以点“扫描一次”，先推进 tick 再尝试生成草案。
-3. 有草案且你接受风险时，点“确认为模拟挂单”。
-4. 不想继续等待时，点“取消草案/挂单”。
-5. 需要人工熔断时点“暂停新草案”，恢复后再继续生成新计划。
-6. 之后可以手动点“刷新行情并模拟成交”，也可以启动自动运行；自动运行支持 `Tick` 或 `Scan`，`Scan` 只生成待确认草案，连续错误熔断后可人工重置熔断状态。
+### 常驻部署（开机自启，macOS）
 
-前端会显示 BTC 实时价、24h 涨跌、行情延迟、上次 tick 状态、自动运行状态、运行前自检与处理建议、挂单距现价、风险摘要、草案冷却、最近风控事件、绩效统计、权益曲线、最近交易历史和账本备份列表，并每 15 秒自动刷新状态。点击“导出账本”可下载完整 paper JSON 账本，用于复盘或审计。若挂单距现价较远，模拟成交不会发生，这是策略等待反弹触发，不是行情失效。
+把 Web 服务注册为 launchd 用户级服务，开机自启 + 崩溃自动拉起：
 
-**v1 限制**：
-- 只支持 `BTCUSDT` / MEXC `BTC_USDT`
-- 只支持 paper 模拟，不支持真实下单或 CEX API 签名
-- `init` 重置已有账本前会自动备份旧 paper JSON，并默认只保留最近 20 个备份
-- `backups` 和 `/api/backups` 只列出同账本 `backups/` 目录的备份元数据，不恢复、不删除、不修改账本
-- 单笔标准风险 `0.5%`，单笔最大风险 `1%`
-- 最大模拟杠杆 `3x`
-- 日内累计亏损达到 `2%` 后停止生成新计划
-- 手动 `pause` 只阻止新草案生成，不会取消已有模拟挂单或干预持仓退出
-- `scan` 只执行 `tick -> propose`，不会确认挂单或真实下单
-- `status` 返回 `risk_summary`，包含单笔风险、日亏损余量、日亏损上限和控制状态
-- 行情分析型 `propose/scan` 默认有 15 分钟草案冷却，可通过本地账本 `settings` 在 60-3600 秒内调整；CLI/API 可用 `force` 人工绕过，自动运行不绕过
-- `tick` 对同一根 1 分钟 K 线幂等：重复点击只刷新权益，不重复成交或止盈止损
-- 新挂单不会用创建所在 K 线的历史 high/low 乐观成交
-- 草案和开放入场挂单过期后会自动失效
-- 自动 tick 只在本地 paper server 进程内运行；服务关闭后自动停止
-- 自动运行启动前会执行 preflight，自检结果必须包含处理建议；自检失败时不得启动自动循环
-- 自动运行 `scan` 模式只执行 `tick -> propose`，不会自动确认挂单
-- 自动 tick 行情失败时只记录错误，不使用旧数据模拟交易
-- 自动运行连续错误会熔断停止，阈值默认 3 次，可在启动自动运行时设置为 1-10 次
-- `POST /api/auto/reset` 和前端“重置熔断”只清除本地自动运行错误/熔断状态，不启动自动运行、不生成草案、不修改 paper 账本
-- CLI 和本地 Web server 使用同账本 `.lock` 文件串行化写入，降低同时操作同一 paper 账本时的数据覆盖风险
-- 每次有效 tick 记录权益快照，`status` 返回最近权益快照、最近已平仓交易和绩效统计
-- `/api/export/state` 只导出本地 paper 账本 JSON，不包含真实账户凭据
-- `paper_server.py --state-path` 可隔离本地账本，自动 tick 和全部 API 使用同一路径
+```bash
+bash scripts/install_launch_agent.sh
+```
+
+停止常驻服务：
+
+```bash
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.paulwei.paper-server.plist
+```
+
+### 最小使用流程
+
+1. 需要重开时点「重置 500U 账户」（旧账本自动备份到 `data/backups/`）
+2. 点「扫描一次」，系统判断行情并给出入场/止损/止盈计划
+3. 有草案且认可风险时，点「确认为模拟挂单」
+4. 反复点「刷新并模拟成交」等价格触发，或开「自动运行」
+5. 不想做了点「取消草案/挂单」
 
 ---
 
-## Paul Wei 的交易风格
+## CLI 命令参考
 
-**理解他的风格，才能正确使用本 skill 的建议。**
+| 命令 | 作用 | 常用参数 |
+|---|---|---|
+| `init` | 初始化/重置模拟账户 | `--balance 500` `--state-path` |
+| `scan` | 刷新行情 + 尝试出计划 | `--symbol BTCUSDT --side short` |
+| `propose` | 只生成做空草案，不推进成交 | `--strategy-mode combo` `--force` |
+| `place` | 把待确认草案变成模拟挂单 | `--plan-id <PLAN_ID>` |
+| `tick` | 拉最新行情，检查成交/止盈止损 | — |
+| `cancel` | 取消草案/挂单 | `--all` |
+| `pause` / `resume` | 暂停/恢复新草案生成 | `--reason` |
+| `status` | 查看账户/持仓/风控状态 | — |
+| `settings` | 更新设置（冷却、策略模式） | `--strategy-mode` `--proposal-cooldown-seconds` |
+| `preflight` | 运行前自检 | `--mode scan` |
+| `backups` | 列出账本备份 | — |
 
-他的方法与大多数散户直觉相反：
+所有命令支持 `--state-path <路径>` 指定独立账本。
 
-- **不追价**：所有建仓通过限价挂单完成，等价格来，不用市价单。建仓中位耗时 3.5 小时。
-- **不能只依赖止损单**：止损单使用率 <1%，但核心前提是小仓位、明确结构失效条件和退出计划。单笔标准风险仅 0.5% 账户净值。
-- **逆势思维**：MA30 偏低 >10% 时倾向建多抄底，偏高 >10% 时倾向减仓或做空波段。
-- **接受低胜率**：方向段胜率仅 26.3%，但单次盈利远大于亏损（利润因子 6.87），依靠高不对称性盈利。
-- **三维共振入场**：只有方向信号、结构信号、资金费率信号同时出现时才加大仓位。
-- **分批出场**：动能减弱时开始减仓，历史平均在最大有利偏移的 84% 位置退出，不等最高点。
+### 策略模式切换
 
-> 本 skill 生成的入场区和仓位计划，设计用于**限价挂单**，不是建议追价市价进场。
+```bash
+python3 scripts/paper_bot.py settings --strategy-mode combo
+python3 scripts/paper_bot.py settings --strategy-mode funding
+```
+
+可选值：`strict` / `practice` / `meanrev` / `trend` / `breakout` / `grid` / `funding` / `volume` / `weekly` / `combo`
 
 ---
 
-## 快速参考
+## Web API 参考
 
-| 参数 | 数值 |
+`paper_server.py` 暴露的本地 HTTP API（默认 `http://127.0.0.1:8787`）：
+
+### GET
+
+| 路径 | 说明 |
+|---|---|
+| `/api/status` | 完整状态：行情、权益、持仓、挂单、风控、绩效、策略模式 |
+| `/api/health` | 健康检查 + 自动运行快照 |
+| `/api/klines?interval=&limit=` | 多周期 K 线（`Min1/5/15/30/60`、`Hour4`、`Day1`、`Week1`） |
+| `/api/backups` | 账本备份列表 |
+| `/api/settings` | 当前设置 |
+| `/api/preflight` | 运行前自检 |
+| `/api/export/state` | 导出完整账本 JSON（下载） |
+
+### POST（统一 `{"ok": bool, ...}`）
+
+| 路径 | 说明 |
+|---|---|
+| `/api/init` | 初始化账户 `{balance}` |
+| `/api/scan` | 扫描出计划 `{symbol, side, risk_pct, leverage}` |
+| `/api/propose` | 生成草案 |
+| `/api/place` | 确认挂单 `{plan_id}` |
+| `/api/tick` | 推进成交 |
+| `/api/cancel` | 取消 `{all}` |
+| `/api/pause` / `/api/resume` | 暂停/恢复 `{reason}` |
+| `/api/settings` | 更新设置 `{strategy_mode, proposal_cooldown_seconds}` |
+| `/api/preflight` | 自检 `{mode}` |
+| `/api/auto/start` | 启动自动运行 `{mode, interval_seconds, max_consecutive_errors, ...}` |
+| `/api/auto/stop` | 停止自动运行 |
+| `/api/auto/reset` | 重置熔断 |
+
+---
+
+## 前端控制台
+
+原生 HTML/CSS/JS，**零第三方依赖**，手绘 canvas 图表。
+
+- **Sticky 顶栏**：实时价 + 24h 涨跌 + 连接状态倒计时（每 15s 自动刷新）
+- **实时 K 线**：蜡烛图 + MA7/MA14 + 成交量 + 挂单/止损/止盈标记线，周期可切（1分/5分/1时/4时/日）
+- **操作引导**：「现在该做什么」+ 绿色主按钮，按账户状态自动推荐下一步
+- **策略模式**：10 张卡片即时切换，附条件 checklist 直观显示差哪条
+- **绩效看板**：权益曲线（含起始基准线）、最近交易、风控事件
+
+---
+
+## 风控规则
+
+| 规则 | 数值 |
 |---|---|
 | 单笔标准风险 | 0.5% 账户净值 |
-| 单笔硬上限 | 3.0% 账户净值 |
-| MA30 过热线 | > +10%（倾向减仓/做空） |
-| MA30 超跌线 | < -10%（倾向加多/抄底） |
-| 利润捕获目标 | ~84% MFE |
-| 建仓中位时长 | 3.5 小时 |
-| 止损单使用率 | < 1% |
+| 单笔最大风险 | 1.0%（硬上限，combo 满共振顶到此） |
+| 最大杠杆 | 3x |
+| 日内亏损锁定 | 累计亏损达 2% 后停止生成新计划 |
+| 挂单过期 | 草案 4 小时未确认自动失效 |
+| K 线幂等 | 同一根 1 分钟 K 线不重复成交/止盈止损 |
 
 ---
 
-## 数据来源
+## 数据来源与代理
 
-- 交易数据：[BTC-Trading-Since-2020](https://github.com/paulwei-coolish/BTC-Trading-Since-2020)（173,058 笔成交，2020–2026）
-- 实时行情：并发竞速 MEXC（`contract.mexc.com`）、Bitget（`api.bitget.com`）、Binance USDT-M（`fapi.binance.com`）、OKX SWAP（`www.okx.com/api/v5`）、Bybit USDT linear（`api.bybit.com/v5`）公开 API；无需 API Key
+- 实盘档案：[BTC-Trading-Since-2020](https://github.com/paulwei-coolish/BTC-Trading-Since-2020)（173,058 笔成交，2020–2026）
+- 实时行情：MEXC 合约公共 API（`contract.mexc.com`），无需 API Key；`analyze.py` 支持并发竞速 MEXC/Bitget/Binance/OKX/Bybit
 - 实时账户看板：[wsnb.online](https://wsnb.online)
 
-### 行情路由参数
+### 代理说明
 
-默认请求客户端优先使用系统 `curl`，无 `curl` 时回退到 Python `urllib`。默认请求级超时为 `2.5s`，整体路由窗口为 `4.5s`，默认直连公共行情源以避免本机系统代理拖慢请求。可用环境变量调整：
+命令行 Python 进程只可靠读取 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` 等标准环境变量。仅在合规网络与合规市场数据访问条件下配置代理；不要用代理绕过交易所、地区、KYC 或服务条款限制。
+
+可用环境变量调整行情路由：
 
 ```bash
+# 请求级超时 / 整体路由窗口
 PAULWEI_MARKET_REQUEST_TIMEOUT=2.0 PAULWEI_MARKET_ROUTE_TIMEOUT=4.0 python3 scripts/analyze.py BTCUSDT
-```
 
-如需限制数据源：
-
-```bash
+# 限制数据源
 PAULWEI_MARKET_PROVIDERS=okx,bybit python3 scripts/analyze.py BTCUSDT
-```
 
-如需强制走系统代理或强制使用 `urllib`：
-
-```bash
+# 强制走系统代理 / 强制 urllib
 PAULWEI_MARKET_PROXY_MODE=system PAULWEI_MARKET_HTTP_CLIENT=urllib python3 scripts/analyze.py BTCUSDT
 ```
 
 ---
 
-## 边界说明
+## 测试
 
-- 本 skill **不执行实际交易**，仅提供教育性市场结构分析和风险校验
-- Paper 机器人只写入本地 `data/paper_state.json` 模拟账本，不保存任何真实账户凭据
-- 相对强弱（BTC/NASDAQ 比率）需用户在 TradingView 手动确认，本 skill 不获取 NASDAQ 数据
+```bash
+python3 -m unittest discover -s tests -q
+```
+
+77 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析、CLI 全链路等。
+
+---
+
+## Paul Wei 的交易风格
+
+他的方法与大多数散户直觉相反：
+
+- **不追价**：所有建仓通过限价挂单完成，等价格来。建仓中位耗时 3.5 小时
+- **小仓位 + 明确失效条件**：单笔标准风险仅 0.5%，止损单使用率 <1%，但前提是小仓位与退出计划
+- **逆势思维**：MA30 偏低 >10% 倾向建多抄底，偏高 >10% 倾向减仓或做空波段
+- **接受低胜率**：方向段胜率仅 26.3%，但利润因子 6.87，靠高不对称性盈利
+- **三维共振入场**：方向、结构、资金费率信号同时出现才加大仓位（本工具 `combo` 策略的落地）
+- **分批出场**：动能减弱开始减仓，历史平均在最大有利偏移 84% 处退出
+
+> 本工具生成的入场区和仓位计划，设计用于**限价挂单**，不是追价市价进场。
+
+---
+
+## 项目边界
+
+- 本工具**不执行实际交易**，仅提供教育性模拟与风险校验
+- Paper 账本只写本地 `data/paper_state.json`，不保存任何真实账户凭据
+- 相对强弱（BTC/NASDAQ 比率）需在 TradingView 手动确认，本工具不获取 NASDAQ 数据
 - MA30 ±10% 阈值基于 BTC 历史数据，用于其他币种为合理推断，非实证结论
-- **方向判断由用户主导**，本 skill 提供结构信息和风险校验，不替代判断
+- **方向判断由用户主导**，本工具提供结构信息和风险校验，不替代判断
 
 ---
 

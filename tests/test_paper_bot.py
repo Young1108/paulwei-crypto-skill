@@ -117,6 +117,287 @@ class PaperBotUnitTest(unittest.TestCase):
         self.assertEqual(setup["status"], "placeable")
         self.assertEqual(setup["setup_type"], "resistance_rebound_short")
 
+    def test_meanrev_placeable_when_short_term_overbought(self):
+        analysis = json.loads(json.dumps(FIXTURE_ANALYSIS))
+        analysis["price"]["current"] = 79000.0  # 高于 MA7(77000) 约 2.6%
+        analysis["structure_4h"]["trend"] = "横盘震荡"
+        analysis["levels"]["resistance"] = [80000.0, 81000.0]
+        analysis["levels"]["support"] = [76000.0, 74000.0]
+        analysis["atr14"] = {"value": 900.0, "pct_of_price": 1.2}
+        setup = paper_bot.choose_short_setup(analysis, mode="meanrev")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "meanrev_overbought_short")
+        # 限价卖单必须挂在现价上方（低于现价会立即成交，变追单）
+        self.assertGreater(setup["entry_zone"][0], analysis["price"]["current"])
+
+    def test_meanrev_waits_in_uptrend_even_if_overbought(self):
+        analysis = json.loads(json.dumps(FIXTURE_ANALYSIS))
+        analysis["price"]["current"] = 79000.0
+        analysis["structure_4h"]["trend"] = "上升趋势"
+        analysis["levels"]["support"] = [76000.0, 74000.0]
+        analysis["atr14"] = {"value": 900.0, "pct_of_price": 1.2}
+        setup = paper_bot.choose_short_setup(analysis, mode="meanrev")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("not_strong_uptrend", setup["blockers"])
+
+    def test_trend_placeable_on_fixture(self):
+        # FIXTURE：4h 下降 + 现价在 MA7/MA14 下方 + 距 MA7 约 1.3%（回抽空间内）
+        analysis = json.loads(json.dumps(FIXTURE_ANALYSIS))
+        analysis["atr14"] = {"value": 900.0, "pct_of_price": 1.2}
+        setup = paper_bot.choose_short_setup(analysis, mode="trend")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "trend_pullback_short")
+        self.assertGreater(setup["entry_zone"][0], analysis["price"]["current"])
+
+    def test_trend_waits_without_downtrend(self):
+        analysis = json.loads(json.dumps(FIXTURE_ANALYSIS))
+        analysis["structure_4h"]["trend"] = "横盘震荡"
+        analysis["atr14"] = {"value": 900.0, "pct_of_price": 1.2}
+        setup = paper_bot.choose_short_setup(analysis, mode="trend")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("trend_4h_down", setup["blockers"])
+
+    def test_breakout_placeable_near_30d_low_with_downtrend(self):
+        analysis = json.loads(json.dumps(FIXTURE_ANALYSIS))
+        analysis["price"]["current"] = 75400.0  # 距 30 日低点 74900 约 0.7%
+        analysis["levels"]["support"] = [74900.0, 73670.0]
+        setup = paper_bot.choose_short_setup(analysis, mode="breakout")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "breakout_anticipation_short")
+        self.assertGreater(setup["entry_zone"][0], analysis["price"]["current"])
+
+    def test_breakout_placeable_after_breaking_30d_low(self):
+        analysis = json.loads(json.dumps(FIXTURE_ANALYSIS))
+        analysis["price"]["current"] = 74500.0  # 已跌破 30 日低点 74900
+        analysis["levels"]["support"] = [73670.0, 72000.0]
+        setup = paper_bot.choose_short_setup(analysis, mode="breakout")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "breakout_retest_short")
+
+    def test_breakout_waits_when_far_from_low(self):
+        setup = paper_bot.choose_short_setup(FIXTURE_ANALYSIS, mode="breakout")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("near_or_broken_low30", setup["blockers"])
+
+    def test_grid_placeable_in_ranging_market_and_marks_practice(self):
+        analysis = json.loads(json.dumps(FIXTURE_ANALYSIS))
+        analysis["structure_4h"]["trend"] = "横盘震荡"
+        analysis["atr14"] = {"value": 900.0, "pct_of_price": 1.2}
+        setup = paper_bot.choose_short_setup(analysis, mode="grid")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "grid_range_short")
+        self.assertTrue(setup["practice"])
+
+    def test_grid_waits_in_trending_market(self):
+        setup = paper_bot.choose_short_setup(FIXTURE_ANALYSIS, mode="grid")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("ranging_market", setup["blockers"])
+
+    def test_grid_wait_uses_practice_level_cooldown(self):
+        state = paper_bot.initial_state(500)
+        state["settings"]["strategy_mode"] = "grid"
+        state["last_proposal_status"] = "wait"
+        self.assertEqual(
+            paper_bot.effective_proposal_cooldown_seconds(state),
+            paper_bot.PRACTICE_WAIT_PROPOSE_COOLDOWN_SECONDS,
+        )
+
+    def test_new_strategy_modes_accepted_by_validation(self):
+        for mode in ("meanrev", "trend", "breakout", "grid", "funding", "volume", "weekly", "combo"):
+            self.assertEqual(paper_bot.validate_strategy_mode(mode), mode)
+
+    def test_combo_placeable_on_full_confluence(self):
+        setup = paper_bot.choose_short_setup(self._strategy_analysis(), mode="combo")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "combo_confluence_short")
+        self.assertEqual(setup["setup_checklist"]["flags"]["confluence"], 4)
+        self.assertGreater(setup["entry_zone"][0], self._strategy_analysis()["price"]["current"])
+
+    def test_combo_placeable_on_two_factor_confluence(self):
+        analysis = self._strategy_analysis(
+            **{"funding.avg_8period_pct": 0.02, "volume.ratio_vs_30d_avg": 1.2, "volume.status": "放量"}
+        )
+        setup = paper_bot.choose_short_setup(analysis, mode="combo")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_checklist"]["flags"]["confluence"], 2)
+
+    def test_combo_waits_on_single_factor(self):
+        analysis = self._strategy_analysis(
+            **{"funding.avg_8period_pct": 0.01, "volume.ratio_vs_30d_avg": 1.5,
+               "volume.status": "放量", "weekly.trend": "上升"}
+        )
+        setup = paper_bot.choose_short_setup(analysis, mode="combo")
+        self.assertEqual(setup["status"], "wait")
+        self.assertEqual(setup["setup_checklist"]["flags"]["confluence"], 1)
+
+    def test_combo_hard_filtered_in_uptrend(self):
+        analysis = self._strategy_analysis(**{"structure_4h.trend": "上升趋势"})
+        setup = paper_bot.choose_short_setup(analysis, mode="combo")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("not_strong_uptrend", setup["blockers"])
+
+    def _combo_plan(self, analysis):
+        state = paper_bot.initial_state(500)
+        state["settings"]["strategy_mode"] = "combo"
+        return paper_bot.build_short_plan(state, analysis, paper_bot.STANDARD_RISK_PCT, 3.0)
+
+    def test_combo_full_confluence_scales_risk_to_cap(self):
+        plan = self._combo_plan(self._strategy_analysis())
+        self.assertEqual(plan["status"], "placeable")
+        self.assertEqual(plan["plan"]["risk_multiplier"], 2.0)
+        self.assertEqual(plan["plan"]["risk_pct"], paper_bot.MAX_RISK_PCT)
+        # 4 因子顶到 1% 硬上限，绝不突破
+        self.assertLessEqual(plan["plan"]["risk_pct"], paper_bot.MAX_RISK_PCT + 1e-9)
+
+    def test_combo_two_factor_uses_standard_risk(self):
+        analysis = self._strategy_analysis(
+            **{"funding.avg_8period_pct": 0.02, "volume.ratio_vs_30d_avg": 1.2, "volume.status": "放量"}
+        )
+        plan = self._combo_plan(analysis)
+        self.assertEqual(plan["plan"]["risk_multiplier"], 1.0)
+        self.assertEqual(plan["plan"]["risk_pct"], paper_bot.STANDARD_RISK_PCT)
+
+    def test_combo_three_factor_uses_one_and_half_risk(self):
+        analysis = self._strategy_analysis(**{"funding.avg_8period_pct": 0.02})
+        plan = self._combo_plan(analysis)
+        self.assertEqual(plan["plan"]["risk_multiplier"], 1.5)
+        self.assertEqual(plan["plan"]["risk_pct"], round(paper_bot.STANDARD_RISK_PCT * 1.5, 6))
+
+    def test_non_combo_strategies_keep_standard_risk(self):
+        state = paper_bot.initial_state(500)
+        plan = paper_bot.build_short_plan(state, self._strategy_analysis(), paper_bot.STANDARD_RISK_PCT, 3.0)
+        self.assertEqual(plan["plan"]["risk_multiplier"], 1.0)
+        self.assertEqual(plan["plan"]["risk_pct"], paper_bot.STANDARD_RISK_PCT)
+
+    def _strategy_analysis(self, **overrides):
+        analysis = {
+            "symbol": "BTCUSDT",
+            "data_source": {"provider": "mexc", "instrument": "BTC_USDT"},
+            "timestamp": "2026-08-06 00:00 UTC",
+            "price": {"current": 76000.0, "change_pct_24h": -2.0},
+            "ma": {"ma7": 77000.0, "ma14": 78000.0, "ma30": 78500.0, "ma30_dev_pct": -3.2},
+            "range_30d": {"high": 82800.0, "low": 74900.0},
+            "atr14": {"value": 900.0, "pct_of_price": 1.2},
+            "levels": {"resistance": [78000.0, 79000.0], "support": [74900.0, 73670.0]},
+            "structure_4h": {"trend": "下降趋势", "key_zones": [{"low": 76800.0, "high": 77600.0, "touches": 10}]},
+            "weekly": {"trend": "下降", "ma30": 80000.0, "range_8w": {"high": 84000.0, "low": 73000.0}},
+            "funding": {"latest_pct": 0.04, "avg_8period_pct": 0.06, "description": "多头持续付费"},
+            "volume": {"volume_24h": 1000.0, "ratio_vs_30d_avg": 0.55, "status": "缩量"},
+        }
+        for path, value in overrides.items():
+            node = analysis
+            keys = path.split(".")
+            for key in keys[:-1]:
+                node = node[key]
+            node[keys[-1]] = value
+        return analysis
+
+    def test_klines_parse_ohlcv_from_fixture(self):
+        fixture_data = {
+            "time": [1700000000, 1700000060, 1700000120],
+            "open": [100.0, 101.0, 102.0],
+            "close": [101.0, 102.0, 101.5],
+            "high": [101.5, 102.5, 102.8],
+            "low": [99.5, 100.5, 101.2],
+            "vol": [10.0, 20.0, 15.0],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_path = Path(tmp) / "klines.json"
+            fixture_path.write_text(json.dumps(fixture_data), encoding="utf-8")
+            os.environ["PAPER_BOT_KLINE_FIXTURE"] = str(fixture_path)
+            try:
+                result = paper_bot.mexc_klines("Min60", 120)
+            finally:
+                os.environ.pop("PAPER_BOT_KLINE_FIXTURE", None)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["count"], 3)
+        candle = result["candles"][0]
+        self.assertEqual(candle["time"], 1700000000 * 1000)
+        self.assertEqual(candle["open"], 100.0)
+        self.assertEqual(candle["high"], 101.5)
+        self.assertEqual(candle["low"], 99.5)
+        self.assertEqual(candle["close"], 101.0)
+        self.assertEqual(candle["volume"], 10.0)
+
+    def test_klines_reject_invalid_interval(self):
+        with self.assertRaises(paper_bot.PaperBotError):
+            paper_bot.mexc_klines("Min99")
+
+    def test_klines_clamp_limit_bounds(self):
+        fixture_data = {
+            "time": [1700000000, 1700000060],
+            "open": [100.0, 101.0], "close": [101.0, 102.0],
+            "high": [101.5, 102.5], "low": [99.5, 100.5], "vol": [10.0, 20.0],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_path = Path(tmp) / "klines.json"
+            fixture_path.write_text(json.dumps(fixture_data), encoding="utf-8")
+            os.environ["PAPER_BOT_KLINE_FIXTURE"] = str(fixture_path)
+            try:
+                # 非法 limit 回退默认，不报错
+                result = paper_bot.mexc_klines("Min1", "not-a-number")
+                self.assertTrue(result["ok"])
+            finally:
+                os.environ.pop("PAPER_BOT_KLINE_FIXTURE", None)
+
+    def test_klines_reject_empty_data(self):
+        fixture_data = {"time": [], "open": [], "close": [], "high": [], "low": [], "vol": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_path = Path(tmp) / "klines.json"
+            fixture_path.write_text(json.dumps(fixture_data), encoding="utf-8")
+            os.environ["PAPER_BOT_KLINE_FIXTURE"] = str(fixture_path)
+            try:
+                with self.assertRaises(paper_bot.PaperBotError):
+                    paper_bot.mexc_klines("Min60", 120)
+            finally:
+                os.environ.pop("PAPER_BOT_KLINE_FIXTURE", None)
+
+    def test_funding_placeable_when_overheated_and_price_under_pressure(self):
+        analysis = self._strategy_analysis(**{"price.current": 77600.0})
+        setup = paper_bot.choose_short_setup(analysis, mode="funding")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "funding_overheated_short")
+        self.assertGreater(setup["entry_zone"][0], analysis["price"]["current"])
+
+    def test_funding_waits_when_not_overheated(self):
+        analysis = self._strategy_analysis(**{"funding.avg_8period_pct": 0.02})
+        setup = paper_bot.choose_short_setup(analysis, mode="funding")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("funding_overheated", setup["blockers"])
+
+    def test_funding_waits_in_uptrend(self):
+        analysis = self._strategy_analysis(**{"price.current": 77600.0, "structure_4h.trend": "上升趋势"})
+        setup = paper_bot.choose_short_setup(analysis, mode="funding")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("not_strong_uptrend", setup["blockers"])
+
+    def test_volume_placeable_on_shrunk_rebound(self):
+        analysis = self._strategy_analysis()
+        setup = paper_bot.choose_short_setup(analysis, mode="volume")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "volume_shrunk_rebound_short")
+        self.assertGreater(setup["entry_zone"][0], analysis["price"]["current"])
+
+    def test_volume_waits_when_not_shrunk(self):
+        analysis = self._strategy_analysis(**{"volume.ratio_vs_30d_avg": 1.2, "volume.status": "放量"})
+        setup = paper_bot.choose_short_setup(analysis, mode="volume")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("volume_shrunk", setup["blockers"])
+
+    def test_weekly_placeable_on_resonance(self):
+        # 价格 77300，MA14 78000，偏离约 -0.9%（在 ≤1% 弱势阈值内）
+        analysis = self._strategy_analysis(**{"price.current": 77300.0})
+        setup = paper_bot.choose_short_setup(analysis, mode="weekly")
+        self.assertEqual(setup["status"], "placeable")
+        self.assertEqual(setup["setup_type"], "weekly_resonance_short")
+        self.assertGreater(setup["entry_zone"][0], analysis["price"]["current"])
+
+    def test_weekly_waits_when_weekly_not_down(self):
+        analysis = self._strategy_analysis(**{"weekly.trend": "上升"})
+        setup = paper_bot.choose_short_setup(analysis, mode="weekly")
+        self.assertEqual(setup["status"], "wait")
+        self.assertIn("weekly_down", setup["blockers"])
+
     def test_strategy_mode_validation(self):
         self.assertEqual(paper_bot.validate_strategy_mode("PRACTICE"), "practice")
         with self.assertRaises(paper_bot.PaperBotError):

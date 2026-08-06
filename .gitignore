@@ -5,6 +5,7 @@ __pycache__/
 data/paper_state.json
 data/paper_state.json.lock
 data/backups/
+scripts/data/
 .agents/skills/paulwei-crypto/data/paper_state.json
 
 # 本地助手工作记忆（不随仓库分发）。

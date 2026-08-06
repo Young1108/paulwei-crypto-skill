@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 
 import paper_bot
 
@@ -400,6 +400,15 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/preflight":
             self.handle_api("preflight", {})
+            return
+        if parsed.path == "/api/klines":
+            params = parse_qs(parsed.query)
+            interval = params.get("interval", ["Min60"])[0]
+            limit = params.get("limit", ["120"])[0]
+            try:
+                self.send_json(paper_bot.mexc_klines(interval, limit))
+            except paper_bot.PaperBotError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, status=400)
             return
         self.send_static(parsed.path)
 
