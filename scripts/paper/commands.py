@@ -1,7 +1,7 @@
 """CLI 子命令实现。"""
 
 from types import SimpleNamespace
-from .constants import BACKUP_RETENTION_COUNT, DEFAULT_STRATEGY_MODE, MAX_LEVERAGE, MAX_PROPOSE_COOLDOWN_SECONDS, MIN_PROPOSE_COOLDOWN_SECONDS, PROPOSE_COOLDOWN_SECONDS, PaperBotError, STANDARD_RISK_PCT, STRATEGY_MODES, SUPPORTED_SYMBOL
+from .constants import BACKUP_RETENTION_COUNT, DEFAULT_BALANCE, DEFAULT_STRATEGY_MODE, MAX_LEVERAGE, MAX_PROPOSE_COOLDOWN_SECONDS, MIN_PROPOSE_COOLDOWN_SECONDS, PROPOSE_COOLDOWN_SECONDS, PaperBotError, STANDARD_RISK_PCT, STRATEGY_MODES, SUPPORTED_SYMBOL
 from .control import active_entry_orders, active_pending_plans, active_position, append_daily_loss_lock_event, cancel_items, effective_proposal_cooldown_seconds, expire_stale_items, is_risk_locked, pause_trading, proposal_cooldown_remaining, record_proposal_attempt, resume_trading
 from .execution import fill_entry_order, process_exits, record_equity_snapshot, update_equity_snapshot
 from .market import latest_mexc_candle, latest_mexc_ticker, run_analyze
@@ -383,3 +383,39 @@ def command_status(args):
     if expired_items or market is not None:
         save_state(path, state)
     return payload
+
+
+def command_backtest(args):
+    """历史回测：拉取历史 K 线并对全部（或指定）策略回测，返回统计排行。
+
+    不依赖账本文件；等价于 Web 端 GET /api/backtest。
+    """
+    interval = getattr(args, "interval", "Min60")
+    days = getattr(args, "days", 30)
+    raw_modes = getattr(args, "modes", None)
+    modes = [m.strip() for m in raw_modes.split(",") if m.strip()] if raw_modes else None
+    balance = float(getattr(args, "balance", DEFAULT_BALANCE))
+    risk_pct = float(getattr(args, "risk_pct", STANDARD_RISK_PCT))
+    leverage = float(getattr(args, "leverage", MAX_LEVERAGE))
+
+    # 延迟导入避免循环依赖（backtest 依赖 plan/execution，commands 位于其上层）
+    from .backtest import backtest_all, fetch_history_klines
+
+    klines = fetch_history_klines(interval, days)
+    results = backtest_all(
+        klines,
+        modes=modes,
+        balance=balance,
+        risk_pct=risk_pct,
+        leverage=leverage,
+    )
+    # CLI 输出精简：去掉大体积权益曲线，保留统计
+    for result in results:
+        result.pop("equity_curve", None)
+    return {
+        "ok": True,
+        "command": "backtest",
+        "interval": interval,
+        "days": days,
+        "results": results,
+    }

@@ -126,7 +126,7 @@ feat(web): 交易终端布局与 K 线周期切换即时响应
 python3 -m unittest discover -s tests -q
 ```
 
-- 所有改动提交前必须跑通全量测试（当前 93 用例）
+- 所有改动提交前必须跑通全量测试（当前 95 用例）
 - **新功能必须带测试**：策略模式加 placeable/wait 用例；接口加解析/边界用例
 - 测试风格：`unittest`，禁网络请求（行情用 `PAPER_BOT_MARKET_FIXTURE` / `PAPER_BOT_KLINE_FIXTURE` / `PAPER_BOT_BACKTEST_FIXTURE` 注入）
 - fixture 模式不得命中缓存（避免测试间污染）

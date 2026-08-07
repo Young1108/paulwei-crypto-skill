@@ -1447,9 +1447,88 @@ select:focus {
 
 /* ---------- 策略回测 ---------- */
 
+.backtest-curve {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px 14px;
+  background: var(--panel);
+}
+
+.backtest-curve-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.backtest-curve canvas {
+  width: 100%;
+  height: 220px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  background: var(--bg-raised);
+  display: block;
+}
+
+.backtest-curve .kline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 #backtestView {
   background: var(--panel);
   padding: 4px 14px 12px;
+}
+
+.bt-row {
+  cursor: pointer;
+}
+
+.bt-row:hover td {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.bt-detail {
+  background: var(--panel-2);
+}
+
+.bt-trade-list {
+  display: grid;
+  gap: 6px;
+  padding: 8px 14px;
+}
+
+.bt-trade {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr 1fr 0.8fr;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  align-items: center;
+}
+
+.bt-trade .bt-tp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .bt-trade {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .backtest-curve canvas {
+    height: 160px;
+  }
 }
 
 .bt-bar-cell {
@@ -1494,6 +1573,29 @@ select:focus {
 
 .bt-rank.top1 {
   background: #ffd666;
+}
+
+.bt-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  vertical-align: 1px;
+}
+
+.bt-rank-badge.top {
+  color: #101318;
+  background: #ffd666;
+  border-color: #ffd666;
 }
 
 .bt-rank.top2 {

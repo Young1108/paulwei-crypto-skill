@@ -976,6 +976,17 @@ class PaperBotCliTest(unittest.TestCase):
 class BacktestUnitTest(unittest.TestCase):
     """历史回测引擎：analysis 构造、fixture 拉取、单策略/全策略回测统计。"""
 
+    def run_cli(self, args, env):
+        completed = subprocess.run(
+            [sys.executable, str(SCRIPT)] + args,
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        return json.loads(completed.stdout)
+
     @staticmethod
     def _fixture_klines(count=200, seed_price=60000.0):
         """确定性 1h K 线：前段上行、后段回落（制造 4h 非上升 + 超买机会）。"""
@@ -1070,6 +1081,40 @@ class BacktestUnitTest(unittest.TestCase):
         self.assertIn("start", result["window"])
         self.assertIn("end", result["window"])
         self.assertGreater(result["window"]["end"], result["window"]["start"])
+
+    def test_run_backtest_include_trades_detail(self):
+        klines = self._fixture_klines()
+        result = paper_bot.run_backtest("trend", klines, include_trades=True)
+        self.assertIn("trades_detail", result)
+        self.assertEqual(len(result["trades_detail"]), result["trades"])
+        if result["trades_detail"]:
+            trade = result["trades_detail"][0]
+            # 回测逐笔自带复盘上下文（与实盘一致）
+            for key in ("strategy_mode", "setup_type", "plan_reason", "entry_price",
+                        "exit_price", "realized_pnl", "reason", "opened_at", "closed_at"):
+                self.assertIn(key, trade)
+
+    def test_cli_backtest_command_with_fixture(self):
+        klines = self._fixture_klines(count=120)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture_path = Path(tmpdir) / "bt.json"
+            fixture_path.write_text(json.dumps(klines), encoding="utf-8")
+            env = os.environ.copy()
+            env["PAPER_BOT_BACKTEST_FIXTURE"] = str(fixture_path)
+            try:
+                payload = self.run_cli(["backtest", "--interval", "Min60", "--days", "30",
+                                        "--modes", "meanrev,trend"], env)
+                self.assertTrue(payload["ok"])
+                self.assertEqual(payload["command"], "backtest")
+                self.assertEqual(len(payload["results"]), 2)
+                # 结果按净盈亏降序（不写死具体顺序，由 fixture 行情决定）
+                self.assertEqual(
+                    [r["net_pnl_usdt"] for r in payload["results"]],
+                    sorted([r["net_pnl_usdt"] for r in payload["results"]], reverse=True),
+                )
+                self.assertNotIn("equity_curve", payload["results"][0])  # CLI 裁剪曲线
+            finally:
+                env.pop("PAPER_BOT_BACKTEST_FIXTURE", None)
 
 
 if __name__ == "__main__":

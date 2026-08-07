@@ -55,6 +55,9 @@ const els = {
   backtestRunBtn: document.querySelector("#backtestRunBtn"),
   backtestView: document.querySelector("#backtestView"),
   backtestMeta: document.querySelector("#backtestMeta"),
+  backtestCurveCanvas: document.querySelector("#backtestCurveCanvas"),
+  backtestCurveLegend: document.querySelector("#backtestCurveLegend"),
+  backtestCurveMeta: document.querySelector("#backtestCurveMeta"),
   reviewCountBadge: document.querySelector("#reviewCountBadge"),
   breakdownView: document.querySelector("#breakdownView"),
   reviewsView: document.querySelector("#reviewsView"),
@@ -1487,6 +1490,12 @@ function renderBench(bench) {
     els.benchView.textContent = "尚未启动。勾选策略后点「启动对比」。";
     return;
   }
+  // 与最近一次回测联动：标注每个策略的回测排名（可指导选哪个策略跑实验室）
+  const btResults = els.backtestView?._results || [];
+  const btRankMap = {};
+  btResults.forEach((r, idx) => {
+    if (r.ok) btRankMap[r.strategy_mode] = idx + 1;
+  });
   els.benchView.innerHTML = `
     <table class="bench-table">
       <thead><tr>
@@ -1497,8 +1506,12 @@ function renderBench(bench) {
           const pnl = Number(r.net_pnl_usdt);
           const status = escapeHtml(r.last_status || "--");
           const reason = r.last_reason ? ` · ${escapeHtml(String(r.last_reason).slice(0, 36))}` : "";
+          const rank = btRankMap[r.strategy_mode];
+          const rankBadge = rank
+            ? `<span class="bt-rank-badge ${rank <= 3 ? "top" : ""}" title="最近回测排名 #${rank}">#${rank}</span>`
+            : "";
           return `<tr>
-            <td>${escapeHtml(r.strategy_mode)}${r.error ? ` <span class="warning" title="${escapeHtml(r.error)}">⚠</span>` : ""}</td>
+            <td>${escapeHtml(r.strategy_mode)}${rankBadge}${r.error ? ` <span class="warning" title="${escapeHtml(r.error)}">⚠</span>` : ""}</td>
             <td>${fmt(r.equity, 2)} U</td>
             <td>${r.trade_count ?? 0}</td>
             <td>${fmt(r.win_rate_pct, 1)}%</td>
@@ -1548,8 +1561,118 @@ async function runBacktest(silent = false) {
   }
 }
 
+const BT_COLORS = ["#3fce8a", "#6ea8fe", "#b37feb", "#f0b90b", "#ff9f43"];
+
+function renderBacktestCurve(results) {
+  const canvas = els.backtestCurveCanvas;
+  if (!canvas || !results.length) return;
+  const ctx = canvas.getContext("2d");
+  const width = canvas.clientWidth || canvas.width;
+  const height = canvas.clientHeight || canvas.height;
+  const scale = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.floor(width * scale) || canvas.height !== Math.floor(height * scale)) {
+    canvas.width = Math.floor(width * scale);
+    canvas.height = Math.floor(height * scale);
+  }
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#12151a";
+  ctx.fillRect(0, 0, width, height);
+
+  const top = results.slice(0, 5).map((r) => ({ r, curve: r.equity_curve || [] }))
+    .filter((item) => item.curve.length >= 2);
+  if (!top.length) {
+    ctx.fillStyle = "#8b96a3";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.fillText("暂无权益曲线数据", 18, Math.round(height / 2));
+    return;
+  }
+
+  const pad = { left: 56, right: 14, top: 12, bottom: 22 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  let lo = Infinity;
+  let hi = -Infinity;
+  top.forEach(({ curve }) => {
+    curve.forEach((p) => { lo = Math.min(lo, p.equity); hi = Math.max(hi, p.equity); });
+  });
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) hi = lo + 1;
+  const rangePad = (hi - lo) * 0.08;
+  lo -= rangePad;
+  hi += rangePad;
+
+  const xFor = (i, n) => pad.left + (n <= 1 ? plotW : (i / (n - 1)) * plotW);
+  const yFor = (v) => pad.top + ((hi - v) / (hi - lo)) * plotH;
+
+  // 网格 + 价格轴
+  ctx.strokeStyle = "#262d38";
+  ctx.fillStyle = "#8b96a3";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i += 1) {
+    const v = lo + ((hi - lo) * i) / 4;
+    const y = yFor(v);
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(width - pad.right, y);
+    ctx.stroke();
+    ctx.fillText(fmt(v, 1), 8, y + 3);
+  }
+
+  // 起始 500U 基准虚线
+  const baseY = yFor(500);
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = "rgba(255,255,255,0.28)";
+  ctx.beginPath();
+  ctx.moveTo(pad.left, baseY);
+  ctx.lineTo(width - pad.right, baseY);
+  ctx.stroke();
+  ctx.restore();
+
+  top.forEach(({ r, curve }, idx) => {
+    const color = BT_COLORS[idx % BT_COLORS.length];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    curve.forEach((p, i) => {
+      const x = xFor(i, curve.length);
+      const y = yFor(p.equity);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  });
+
+  if (els.backtestCurveLegend) {
+    els.backtestCurveLegend.innerHTML = top.map(({ r }, idx) => {
+      const color = BT_COLORS[idx % BT_COLORS.length];
+      return `<span><i class="dot" style="background:${color}"></i>${escapeHtml(r.strategy_mode)}</span>`;
+    }).join("");
+  }
+  if (els.backtestCurveMeta) {
+    const base = top.find(({ curve }) => curve[0] && Math.abs(curve[0].equity - 500) < 1)
+      ? "500U 基准" : "起点归一";
+    els.backtestCurveMeta.textContent = `${base} · 阴影区为回撤`;
+  }
+}
+
+function btTradeRow(trade) {
+  const pnl = Number(trade.realized_pnl);
+  return `
+    <div class="bt-trade">
+      <span class="bt-tp" title="${escapeHtml(trade.plan_reason || "")}">${escapeHtml(trade.setup_type || "--")}${trade.plan_reason ? " · " + escapeHtml(String(trade.plan_reason).slice(0, 24)) : ""}</span>
+      <span>${fmt(trade.entry_price, 1)} → ${fmt(trade.exit_price, 1)}</span>
+      <span>${escapeHtml(trade.reason || "--")}</span>
+      <span class="${pnlClass(pnl)}">${pnl >= 0 ? "+" : ""}${fmt(pnl, 2)} U</span>
+      <span class="bt-tp">${escapeHtml(String(trade.opened_at || "").slice(5, 16))}</span>
+    </div>`;
+}
+
 function renderBacktest(payload) {
   const results = payload.results || [];
+  els.backtestView._results = results; // 供行点击展开逐笔交易使用
   els.backtestView.className = results.length ? "" : "empty";
   if (!results.length) {
     els.backtestView.textContent = "回测无结果。";
@@ -1564,21 +1687,23 @@ function renderBacktest(payload) {
   if (els.backtestMeta) {
     els.backtestMeta.textContent = `${payload.interval} · ${payload.days} 天 · ${results.length} 策略 · ${windowText}`;
   }
+  renderBacktestCurve(okResults);
   els.backtestView.innerHTML = `
     <table class="bench-table">
       <thead><tr>
-        <th>排名</th><th>策略</th><th>信号</th><th>成交</th><th>胜率</th><th>净盈亏</th><th>最大回撤</th><th>盈亏比</th>
+        <th>排名</th><th>策略</th><th>信号</th><th>成交</th><th>胜率</th><th>净盈亏</th><th>最大回撤</th><th>盈亏比</th><th></th>
       </tr></thead>
       <tbody>
         ${results.map((r, idx) => {
           if (!r.ok) {
-            return `<tr><td colspan="8"><span class="warning">${escapeHtml(r.strategy_mode)}：${escapeHtml(r.error || "回测失败")}</span></td></tr>`;
+            return `<tr><td colspan="9"><span class="warning">${escapeHtml(r.strategy_mode)}：${escapeHtml(r.error || "回测失败")}</span></td></tr>`;
           }
           const pnl = Number(r.net_pnl_usdt);
           const widthPct = Math.max(4, Math.round((Math.abs(pnl) / maxPnl) * 100));
           const rankLabel = idx === 0 ? "1" : (idx === 1 ? "2" : (idx === 2 ? "3" : "·"));
           const rankClass = idx < 3 ? `bt-rank top${idx + 1}` : "bt-rank";
-          return `<tr>
+          const hasDetail = (r.trades_detail || []).length > 0;
+          return `<tr class="bt-row" data-idx="${idx}" title="${hasDetail ? "点击查看逐笔回测交易" : ""}">
             <td><span class="${rankClass}">${rankLabel}</span></td>
             <td>${escapeHtml(r.strategy_mode)}</td>
             <td>${r.signals ?? 0}</td>
@@ -1591,16 +1716,43 @@ function renderBacktest(payload) {
             </td>
             <td>${fmt(r.max_drawdown_pct, 1)}%</td>
             <td>${r.profit_factor == null ? "--" : fmt(r.profit_factor, 2)}</td>
+            <td>${hasDetail ? "▾" : ""}</td>
           </tr>`;
         }).join("")}
       </tbody>
     </table>
-    <p class="bt-note">回测复用实盘同一套逻辑（限价挂单 · 0.5% 风险 · 3x 杠杆上限 · 日损 2% 锁定），
+    <p class="bt-note">点击任意策略行展开<b>逐笔回测交易</b>（与实盘同一套复盘字段）。回测复用实盘逻辑（限价挂单 · 0.5% 风险 · 3x 杠杆上限 · 日损 2% 锁定），
       并假设全自动连续交易——实际手动确认的频率与累计收益会低很多，请以<b>胜率 / 盈亏比 / 回撤的相对比较</b>为准，
       而非绝对收益数字。
       ${okResults.some((r) => r.notes && r.notes.length) ? "资金费率维度用当前值近似、周线维度用日线聚合近似，funding/volume/weekly/combo 结果仅供参考。" : ""}
       切换周期与天数可观察策略在不同市场状态（趋势/震荡）下的表现差异。</p>`;
 }
+
+els.backtestView?.addEventListener("click", (event) => {
+  const row = event.target.closest("tr.bt-row");
+  if (!row) return;
+  const idx = Number(row.dataset.idx);
+  const results = (els.backtestView._results || []);
+  const r = results[idx];
+  if (!r || !r.ok || !(r.trades_detail || []).length) return;
+  const existing = row.nextElementSibling;
+  if (existing && existing.classList.contains("bt-detail")) {
+    existing.remove();
+    row.cells[row.cells.length - 1].textContent = "▾";
+    return;
+  }
+  const detail = document.createElement("tr");
+  detail.className = "bt-detail";
+  detail.innerHTML = `<td colspan="9"><div class="bt-trade-list">
+    <div class="bt-trade" style="color:var(--muted)">
+      <span>形态 / 理由</span><span>入场 → 出场</span><span>出场原因</span><span>净盈亏</span><span>开仓时间</span>
+    </div>
+    ${r.trades_detail.map(btTradeRow).join("")}
+  </div></td>`;
+  row.after(detail);
+  row.cells[row.cells.length - 1].textContent = "▴";
+});
+
 
 bindLoading(els.backtestRunBtn, async () => {
   await runBacktest(false);
@@ -1793,6 +1945,10 @@ runBacktest(true); // 启动静默跑一次策略回测（后端缓存 10 分钟
 window.addEventListener("resize", () => {
   if (latestStatus) renderEquityCurve(latestStatus.equity_snapshots || []);
   renderKlineChart();
+  const btResults = els.backtestView?._results;
+  if (btResults && btResults.length) {
+    renderBacktestCurve(btResults.filter((r) => r.ok));
+  }
 });
 
 // SSE 实时推送：状态变更秒级到达；断线后由下方 15s 心跳轮询自动兜底

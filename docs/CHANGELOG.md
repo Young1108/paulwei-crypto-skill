@@ -6,6 +6,18 @@
 
 ## [Unreleased] — 2026-08-07
 
+### Added — 回测生态完善（CLI / 曲线对比 / 逐笔展开 / 实验室联动）
+
+- **CLI `backtest` 子命令**：`paper_bot.py backtest --interval Min60 --days 30 --modes combo,meanrev`，不依赖账本，输出 JSON 统计（裁剪曲线）
+- **回测 API 增强**：`GET /api/backtest` 每个结果新增 `equity_curve`（抽样 120 点）与 `trades_detail`（逐笔回测交易，自带复盘字段：形态/理由/入场出场/盈亏/原因/计划止损止盈）
+- **回测面板升级**：
+  - 顶部**多策略权益曲线对比图**（canvas，前 5 名，500U 基准虚线 + 图例 + 网格）
+  - **点击策略行展开逐笔回测交易**（事件委托，复用复盘字段渲染）
+  - 窗口缩放自动重绘曲线
+- **策略实验室联动**：bench 表格为每个策略标注**回测排名徽章**（#1-#3 金色高亮），直接指导勾选哪个策略跑实验室
+- **测试**：新增 2 用例（include_trades 明细字段、CLI backtest fixture 隔离）；95 全过
+- 文档：README CLI 表、API.md §1.11/§1.12、ARCHITECTURE 测试数、CHANGELOG
+
 ### Added — 策略回测（历史检验）
 
 - 新增 `scripts/paper/backtest.py`：历史回测引擎

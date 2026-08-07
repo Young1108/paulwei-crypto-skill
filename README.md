@@ -226,8 +226,9 @@ launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.paulwei.paper-server.p
 | `settings` | 更新设置（冷却、策略模式） | `--strategy-mode` `--proposal-cooldown-seconds` |
 | `preflight` | 运行前自检 | `--mode scan` |
 | `backups` | 列出账本备份 | — |
+| `backtest` | 历史回测全部策略 | `--interval Min60 --days 30 --modes combo,meanrev` |
 
-所有命令支持 `--state-path <路径>` 指定独立账本。
+所有命令支持 `--state-path <路径>` 指定独立账本（`backtest` 不依赖账本文件）。
 
 ### 策略模式切换
 
@@ -338,7 +339,7 @@ PAULWEI_MARKET_PROXY_MODE=system PAULWEI_MARKET_HTTP_CLIENT=urllib python3 scrip
 python3 -m unittest discover -s tests -q
 ```
 
-93 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、自动确认挂单、复盘沉淀、回测引擎、CLI 全链路等。
+95 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、自动确认挂单、复盘沉淀、回测引擎、CLI 全链路等。
 
 > 提交与开发约定（commit 规范、模块边界、新增策略步骤）见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 

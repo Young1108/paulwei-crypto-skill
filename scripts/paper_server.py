@@ -674,17 +674,22 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
             return {"ok": False, "error": "Paper state not initialized."}
 
     def handle_backtest(self, params):
-        """历史回测：拉历史 K 线 → 全策略回测 → 返回统计排行。"""
+        """历史回测：拉历史 K 线 → 全策略回测 → 返回统计排行（含抽样曲线与逐笔交易）。"""
         try:
             interval = params.get("interval", ["Min60"])[0]
             days = params.get("days", ["30"])[0]
             raw_modes = params.get("modes", [None])[0]
             modes = [m.strip() for m in raw_modes.split(",") if m.strip()] if raw_modes else None
             klines = paper_bot.fetch_history_klines(interval, days)
-            results = paper_bot.backtest_all(klines, modes=modes)
-            # 裁剪 equity_curve（前端表格不需要 10×N 点，省带宽）
+            results = paper_bot.backtest_all(klines, modes=modes, include_trades=True)
+            # 权益曲线抽样（前端画图 120 点足够）
             for result in results:
-                result.pop("equity_curve", None)
+                curve = result.pop("equity_curve", None)
+                if curve and len(curve) > 120:
+                    step = len(curve) / 120
+                    result["equity_curve"] = [curve[int(i * step)] for i in range(120)]
+                else:
+                    result["equity_curve"] = curve or []
             self.send_json({
                 "ok": True,
                 "command": "backtest",

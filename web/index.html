@@ -461,6 +461,14 @@
           </label>
           <p class="bench-hint">用 MEXC 历史 K 线回放全部策略（同一套限价挂单 + 0.5% 风控），立即看出哪个策略适合当前行情——比策略实验室等实时积累快得多。资金费率维度用当前值近似，周线维度用日线聚合近似。</p>
         </div>
+        <div class="backtest-curve">
+          <div class="backtest-curve-head">
+            <span>权益曲线对比（500U 起点 · 前 5 名）</span>
+            <span class="kline-meta" id="backtestCurveMeta">--</span>
+          </div>
+          <canvas id="backtestCurveCanvas" width="960" height="220"></canvas>
+          <div class="kline-legend" id="backtestCurveLegend"></div>
+        </div>
         <div id="backtestView" class="empty">尚未运行。点「运行回测」用历史数据检验策略。</div>
       </section>
 

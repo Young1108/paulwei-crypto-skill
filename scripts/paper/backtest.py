@@ -306,8 +306,9 @@ def run_backtest(
     leverage=MAX_LEVERAGE,
     funding_approx=0.001,
     warmup=DEFAULT_WARMUP,
+    include_trades=False,
 ):
-    """对单个策略跑一遍历史回测。返回统计字典（不含 equity_curve，前端另行绘制）。"""
+    """对单个策略跑一遍历史回测。返回统计字典（含权益曲线；可选逐笔交易明细）。"""
     if mode not in STRATEGY_MODES:
         raise PaperBotError(f"unknown strategy mode: {mode}")
     state = initial_state(balance)
@@ -366,6 +367,24 @@ def run_backtest(
     start_price = klines[warmup]["close"]
     end_price = klines[-1]["close"]
 
+    trades_detail = []
+    if include_trades:
+        for trade in trades:
+            trades_detail.append({
+                "trade_id": trade.get("trade_id"),
+                "strategy_mode": trade.get("strategy_mode"),
+                "setup_type": trade.get("setup_type"),
+                "plan_reason": trade.get("plan_reason"),
+                "entry_price": trade.get("entry_price"),
+                "exit_price": trade.get("exit_price"),
+                "realized_pnl": trade.get("realized_pnl"),
+                "reason": trade.get("reason"),
+                "opened_at": trade.get("opened_at"),
+                "closed_at": trade.get("closed_at"),
+                "plan_stop_loss": trade.get("plan_stop_loss"),
+                "plan_take_profits": trade.get("plan_take_profits"),
+            })
+
     return {
         "strategy_mode": mode,
         "ok": True,
@@ -388,6 +407,7 @@ def run_backtest(
         "final_equity": round(equity_curve[-1]["equity"], 4) if equity_curve else balance,
         "max_drawdown_pct": round(max_drawdown, 2),
         "equity_curve": equity_curve,
+        "trades_detail": trades_detail,
         "notes": ["资金费率维度使用当前费率近似", "周线趋势使用日线聚合近似"]
         if mode in ("funding", "weekly", "combo") else [],
     }
@@ -400,6 +420,7 @@ def backtest_all(
     risk_pct=STANDARD_RISK_PCT,
     leverage=MAX_LEVERAGE,
     funding_approx=None,
+    include_trades=False,
 ):
     """对多个策略（默认全部 10 个）跑回测，结果按净盈亏降序。"""
     if modes is None:
@@ -413,6 +434,7 @@ def backtest_all(
                 mode, klines,
                 balance=balance, risk_pct=risk_pct, leverage=leverage,
                 funding_approx=funding_approx,
+                include_trades=include_trades,
             )
             results.append(result)
         except PaperBotError as exc:

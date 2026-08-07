@@ -175,6 +175,7 @@ data: {"type": "status", "status": { ...完整状态... }}
 - 后端拉取历史 K 线（startTime 分页）+ 回测结果均有 10 分钟 TTL 缓存
 - 回测复用生产逻辑（`choose_short_setup` → `build_short_plan` → `execution.*`），与实盘行为一致
 - 资金费率维度用当前 ticker 近似、周线维度用日线聚合近似（结果 `notes` 中标注）
+- 每个结果含 `equity_curve`（抽样 120 点）与 `trades_detail`（逐笔回测交易，自带复盘字段）
 
 ```jsonc
 {
@@ -185,6 +186,12 @@ data: {"type": "status", "status": { ...完整状态... }}
       "net_pnl_usdt": 429.46, "gross_win_usdt": 465.1, "gross_loss_usdt": 36.4,
       "profit_factor": 12.78, "avg_pnl_usdt": 107.4, "final_equity": 929.46,
       "max_drawdown_pct": 16.9, "window": { "bars": 440, "price_change_pct": 4.2 },
+      "equity_curve": [ { "time": 1234567890000, "equity": 500.0 }, "...（≤120 点）" ],
+      "trades_detail": [ { "trade_id": "tr_...", "strategy_mode": "combo",
+        "setup_type": "combo_confluence_short", "plan_reason": "...", "entry_price": 76000.0,
+        "exit_price": 74800.0, "realized_pnl": 35.78, "reason": "take_profit",
+        "opened_at": "...", "closed_at": "...", "plan_stop_loss": 77000.0,
+        "plan_take_profits": [74500.0, 73000.0] } ],
       "notes": ["资金费率维度使用当前费率近似"] },
     { "ok": false, "strategy_mode": "xxx", "error": "..." }
   ]
@@ -192,6 +199,14 @@ data: {"type": "status", "status": { ...完整状态... }}
 ```
 
 > 提示：回测假设全自动连续交易，绝对收益数字偏高，应以**胜率/盈亏比/回撤的相对比较**为准。
+
+### 1.12 `paper_bot.py backtest` — CLI 回测（等价端点）
+
+```bash
+python3 scripts/paper_bot.py backtest --interval Min60 --days 30 --modes combo,meanrev
+```
+
+参数：`--interval`（周期）、`--days`（默认 30）、`--modes`（逗号分隔子集）、`--balance/--risk-pct/--leverage`。不依赖账本文件；输出 JSON（裁剪曲线，保留统计）。
 
 ---
 

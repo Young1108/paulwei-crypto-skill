@@ -1,7 +1,7 @@
 """命令行入口（argparse）。"""
 
 import argparse
-from .commands import command_backups, command_cancel, command_init, command_pause, command_place, command_propose, command_resume, command_scan, command_settings, command_status, command_tick
+from .commands import command_backtest, command_backups, command_cancel, command_init, command_pause, command_place, command_propose, command_resume, command_scan, command_settings, command_status, command_tick
 from .constants import DEFAULT_BALANCE, MAX_LEVERAGE, PaperBotError, STANDARD_RISK_PCT, STRATEGY_MODES, SUPPORTED_SYMBOL
 from .preflight import command_preflight
 from .state import state_file_lock, state_path_from_args
@@ -82,6 +82,16 @@ def build_parser():
     status_parser.add_argument("--state-path")
     status_parser.add_argument("--no-market", action="store_true")
     status_parser.set_defaults(func=command_status)
+
+    backtest_parser = subparsers.add_parser("backtest")
+    backtest_parser.add_argument("--interval", default="Min60",
+                                 choices=["Min1", "Min5", "Min15", "Min30", "Min60", "Hour4", "Day1", "Week1"])
+    backtest_parser.add_argument("--days", type=int, default=30)
+    backtest_parser.add_argument("--modes", help="逗号分隔的策略子集，如 combo,meanrev（默认全部）")
+    backtest_parser.add_argument("--balance", type=float, default=DEFAULT_BALANCE)
+    backtest_parser.add_argument("--risk-pct", type=float, default=STANDARD_RISK_PCT)
+    backtest_parser.add_argument("--leverage", type=float, default=MAX_LEVERAGE)
+    backtest_parser.set_defaults(func=command_backtest)
     return parser
 
 def main():
