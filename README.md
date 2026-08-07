@@ -34,6 +34,7 @@ Paul Wei 是 BitMEX 官方 Hall of Legends 认证交易员，6 年公开实盘�
 - **实时 K 线可视化**：手绘 canvas 蜡烛图（零第三方依赖），叠加均线、成交量、挂单/止损/止盈标记线，悬停十字光标 + OHLC 面板
 - **SSE 实时推送**：状态变更秒级到达前端，断线自动降级轮询
 - **策略实验室（多策略对比）**：每个策略独立模拟账户并行自动运行，跑出各策略真实战绩
+- **策略回测（历史检验）**：用 MEXC 历史 K 线（1时/4时/日 × 7/30/90 天）回放全部策略，立即看出哪个策略适合当前行情（胜率/盈亏比/回撤排行）
 - **交易复盘**：逐笔交易回溯（策略/形态/入场理由/条件明细/持仓时长）+ 策略归因（哪个策略在赚钱）
 - **完整风控**：单笔标准风险 0.5%、最大 1%、杠杆上限 3x、日内亏损 2% 锁定
 - **机器人模式（全自动闭环）**：勾选后 Scan 出单自动确认挂单，自动止盈止损，一键紧急停止；不勾选则仍只生成待确认草案
@@ -250,6 +251,7 @@ python3 scripts/paper_bot.py settings --strategy-mode funding
 | `/api/status` | 完整状态：行情、权益、持仓、挂单、风控、绩效、策略模式 |
 | `/api/health` | 健康检查 + 自动运行快照 |
 | `/api/klines?interval=&limit=` | 多周期 K 线（`Min1/5/15/30/60`、`Hour4`、`Day1`、`Week1`） |
+| `/api/backtest?interval=&days=` | 历史回测：全部策略在指定周期/天数的胜率/盈亏比/回撤排行 |
 | `/api/backups` | 账本备份列表 |
 | `/api/settings` | 当前设置 |
 | `/api/preflight` | 运行前自检 |
@@ -336,7 +338,7 @@ PAULWEI_MARKET_PROXY_MODE=system PAULWEI_MARKET_HTTP_CLIENT=urllib python3 scrip
 python3 -m unittest discover -s tests -q
 ```
 
-86 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、自动确认挂单、复盘沉淀、CLI 全链路等。
+93 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、自动确认挂单、复盘沉淀、回测引擎、CLI 全链路等。
 
 > 提交与开发约定（commit 规范、模块边界、新增策略步骤）见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 

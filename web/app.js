@@ -50,6 +50,11 @@ const els = {
   benchStopBtn: document.querySelector("#benchStopBtn"),
   benchIntervalInput: document.querySelector("#benchIntervalInput"),
   benchStrategyGroup: document.querySelector("#benchStrategyGroup"),
+  backtestIntervalInput: document.querySelector("#backtestIntervalInput"),
+  backtestDaysInput: document.querySelector("#backtestDaysInput"),
+  backtestRunBtn: document.querySelector("#backtestRunBtn"),
+  backtestView: document.querySelector("#backtestView"),
+  backtestMeta: document.querySelector("#backtestMeta"),
   reviewCountBadge: document.querySelector("#reviewCountBadge"),
   breakdownView: document.querySelector("#breakdownView"),
   reviewsView: document.querySelector("#reviewsView"),
@@ -1528,6 +1533,79 @@ bindLoading(els.benchStopBtn, async () => {
   refreshBench();
 });
 
+/* ---------- 策略回测（历史检验） ---------- */
+
+async function runBacktest(silent = false) {
+  const interval = els.backtestIntervalInput.value;
+  const days = els.backtestDaysInput.value;
+  if (!silent && els.backtestMeta) els.backtestMeta.textContent = "回测运行中…";
+  try {
+    const payload = await api(`/api/backtest?interval=${encodeURIComponent(interval)}&days=${encodeURIComponent(days)}`);
+    renderBacktest(payload);
+  } catch (_error) {
+    if (!silent && els.backtestMeta) els.backtestMeta.textContent = "回测失败";
+    // toast 已由 api() 处理
+  }
+}
+
+function renderBacktest(payload) {
+  const results = payload.results || [];
+  els.backtestView.className = results.length ? "" : "empty";
+  if (!results.length) {
+    els.backtestView.textContent = "回测无结果。";
+    return;
+  }
+  const okResults = results.filter((r) => r.ok);
+  const maxPnl = Math.max(...okResults.map((r) => Math.abs(Number(r.net_pnl_usdt))), 1);
+  const firstOk = okResults[0];
+  const windowText = firstOk?.window
+    ? `${firstOk.window.bars} 根 · BTC 区间 ${firstOk.window.price_change_pct >= 0 ? "+" : ""}${fmt(firstOk.window.price_change_pct, 2)}%`
+    : "";
+  if (els.backtestMeta) {
+    els.backtestMeta.textContent = `${payload.interval} · ${payload.days} 天 · ${results.length} 策略 · ${windowText}`;
+  }
+  els.backtestView.innerHTML = `
+    <table class="bench-table">
+      <thead><tr>
+        <th>排名</th><th>策略</th><th>信号</th><th>成交</th><th>胜率</th><th>净盈亏</th><th>最大回撤</th><th>盈亏比</th>
+      </tr></thead>
+      <tbody>
+        ${results.map((r, idx) => {
+          if (!r.ok) {
+            return `<tr><td colspan="8"><span class="warning">${escapeHtml(r.strategy_mode)}：${escapeHtml(r.error || "回测失败")}</span></td></tr>`;
+          }
+          const pnl = Number(r.net_pnl_usdt);
+          const widthPct = Math.max(4, Math.round((Math.abs(pnl) / maxPnl) * 100));
+          const rankLabel = idx === 0 ? "1" : (idx === 1 ? "2" : (idx === 2 ? "3" : "·"));
+          const rankClass = idx < 3 ? `bt-rank top${idx + 1}` : "bt-rank";
+          return `<tr>
+            <td><span class="${rankClass}">${rankLabel}</span></td>
+            <td>${escapeHtml(r.strategy_mode)}</td>
+            <td>${r.signals ?? 0}</td>
+            <td>${r.trades ?? 0}</td>
+            <td>${fmt(r.win_rate_pct, 1)}%</td>
+            <td class="bt-bar-cell">
+              <div class="bt-bar ${pnl < 0 ? "negative" : ""}" style="width:${widthPct}%">
+                <span class="bt-bar-label ${pnlClass(pnl)}">${pnl >= 0 ? "+" : ""}${fmt(pnl, 2)} U</span>
+              </div>
+            </td>
+            <td>${fmt(r.max_drawdown_pct, 1)}%</td>
+            <td>${r.profit_factor == null ? "--" : fmt(r.profit_factor, 2)}</td>
+          </tr>`;
+        }).join("")}
+      </tbody>
+    </table>
+    <p class="bt-note">回测复用实盘同一套逻辑（限价挂单 · 0.5% 风险 · 3x 杠杆上限 · 日损 2% 锁定），
+      并假设全自动连续交易——实际手动确认的频率与累计收益会低很多，请以<b>胜率 / 盈亏比 / 回撤的相对比较</b>为准，
+      而非绝对收益数字。
+      ${okResults.some((r) => r.notes && r.notes.length) ? "资金费率维度用当前值近似、周线维度用日线聚合近似，funding/volume/weekly/combo 结果仅供参考。" : ""}
+      切换周期与天数可观察策略在不同市场状态（趋势/震荡）下的表现差异。</p>`;
+}
+
+bindLoading(els.backtestRunBtn, async () => {
+  await runBacktest(false);
+});
+
 /* ---------- 交易复盘 ---------- */
 
 let lastReviewRefresh = 0;
@@ -1707,6 +1785,7 @@ refreshBackups("启动备份列表").catch(() => {});
 fetchKlines();
 refreshBench();
 refreshReviews();
+runBacktest(true); // 启动静默跑一次策略回测（后端缓存 10 分钟，二次秒回）
 // 预热常用周期（并行静默）：让首次切换任意周期即命中后端缓存，秒开渲染
 ["Min1", "Min5", "Hour4", "Day1"].forEach((interval) => {
   fetch(`/api/klines?interval=${interval}&limit=120`).catch(() => {});

@@ -71,21 +71,22 @@ scripts/
 │   ├── plan.py                     # 计划构建：分档/止损止盈/仓位计算
 │   ├── execution.py                # 撮合：成交/止盈止损/权益快照
 │   ├── reporting.py                # 报表：绩效/风控/状态载荷/复盘/归因
+│   ├── backtest.py                 # 历史回测引擎（K 线分页拉取 + 复用生产撮合逻辑）
 │   ├── preflight.py                # 运行前自检
 │   ├── commands.py                 # CLI 子命令实现（12 个 command_*）
 │   └── cli.py                      # argparse 命令行入口
 ├── paper_bot.py                    # 兼容门面（from paper import * + main）
-├── paper_server.py                 # Web 服务：HTTP API + 静态前端 + 自动循环 + SSE + Bench
+├── paper_server.py                 # Web 服务：HTTP API + 静态前端 + 自动循环 + SSE + Bench + 回测
 ├── analyze.py                      # 市场结构分析（独立脚本，行情竞速）
 └── calibrate_short_setup.py        # 策略标定脚本（离线）
 
 web/                                # 前端控制台（原生，零依赖）
-├── index.html                      # 页面结构（终端面板/操作/计划/持仓/绩效/复盘…）
+├── index.html                      # 页面结构（终端面板/操作/计划/持仓/绩效/回测/复盘…）
 ├── styles.css                      # 设计 token + 全部样式（响应式）
-└── app.js                          # 交互逻辑（渲染/SSE/轮询/K线 canvas）
+└── app.js                          # 交互逻辑（渲染/SSE/轮询/K线 canvas/回测）
 
-tests/                              # unittest 测试套件（86 用例）
-├── test_paper_bot.py               # 引擎层测试
+tests/                              # unittest 测试套件（93 用例）
+├── test_paper_bot.py               # 引擎层测试（含回测引擎）
 └── test_paper_server.py            # 服务层测试（AutoTick/Bench 等）
 ```
 
@@ -103,6 +104,7 @@ tests/                              # unittest 测试套件（86 用例）
 | **计划层** | `plan` | 策略信号 → 分档限价计划（entries/止损/止盈/保证金/最大亏损） | constants, state, utils, strategies |
 | **执行层** | `execution` | K 线撮合（幂等）、加仓合并、止盈止损、权益快照、复盘字段沉淀 | constants, control, utils |
 | **报表层** | `reporting` | 绩效统计、风控摘要、状态载荷、交易复盘、策略归因 | constants, control, execution, market, state |
+| **回测层** | `backtest` | 历史 K 线分页拉取、analysis 轻量构造、复用生产撮合逻辑跑全策略回测 | constants, control, execution, market, plan, state |
 | **接口层** | `commands` | 12 个 CLI 子命令（`command_init` … `command_status`），含文件锁与事务语义 | 以上全部 |
 | | `cli` | argparse 入口，子命令参数定义 | commands |
 | | `paper_server` | HTTP 路由、静态托管、`AutoTickController`、`BenchController`、SSE 事件流 | paper 包 |

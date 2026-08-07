@@ -6,6 +6,18 @@
 
 ## [Unreleased] — 2026-08-07
 
+### Added — 策略回测（历史检验）
+
+- 新增 `scripts/paper/backtest.py`：历史回测引擎
+  - `fetch_history_klines`：MEXC startTime 分页拉取历史 K 线（上限 180 天），10 分钟 TTL 缓存，fixture 隔离
+  - `analysis_from_klines`：从 K 线窗口轻量构造兼容 analysis（MA/ATR14/30日区间/支撑压力/4h 结构/量能；资金费率用当前 ticker 近似、周线用日线聚合近似，结果标注）
+  - `run_backtest` / `backtest_all`：**完全复用生产逻辑**（choose_short_setup → build_short_plan → execution 撮合/止盈止损），保证回测与实盘行为一致；回测交易自带复盘字段
+  - 输出：信号/挂单/成交/胜率/盈亏比/净盈亏/最大回撤/权益曲线，按净盈亏降序
+- API：`GET /api/backtest?interval=&days=&modes=`（非法 interval 返回 400）
+- 前端：「策略回测」面板（策略对比与复盘之间）——周期（1时/4时/日）× 天数（7/30/90）+ 排名徽章 + 净盈亏条形 + 近似性/全自动假设提示；页面加载静默跑一次（缓存秒回）
+- **测试**：新增 7 用例（analysis 字段/fixture 拉取/非法周期/统计结构/未知模式拒绝/排序容错/模式标签）；93 全过
+- 文档：README 特性与 API、docs/API.md §1.11、ARCHITECTURE 模块与职责表、CHANGELOG
+
 ### Added — 技术选型与运行逻辑文档
 
 - 新增 `docs/TECH_DECISIONS.md`：完整技术栈选择论证——http.server vs FastAPI、**SSE vs WebSocket**（为什么单向推送选 SSE、何时该切 WS）、REST 轮询 vs WebSocket 行情流、前端原生 vs 框架、单 JSON vs SQLite；每项给出迁移触发条件与迁移路径

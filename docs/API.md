@@ -162,6 +162,37 @@ data: {"type": "status", "status": { ...完整状态... }}
 - 兜底：无事件时每 2 秒发一次心跳（同一格式），保证连接存活
 - 前端 `EventSource("/api/events")` 订阅，断线自动重连 + 降级轮询
 
+### 1.11 `GET /api/backtest?interval=Min60&days=30` — 历史回测
+
+用 MEXC 历史 K 线回放全部（或指定）策略，返回按净盈亏降序的排行。
+
+| 参数 | 说明 | 合法值 |
+|---|---|---|
+| `interval` | K 线周期（默认 Min60） | `Min1/5/15/30/60`、`Hour4`、`Day1`、`Week1` |
+| `days` | 回测天数（默认 30，上限 180） | 整数 |
+| `modes` | 可选，逗号分隔的策略子集（默认全部） | 如 `combo,meanrev` |
+
+- 后端拉取历史 K 线（startTime 分页）+ 回测结果均有 10 分钟 TTL 缓存
+- 回测复用生产逻辑（`choose_short_setup` → `build_short_plan` → `execution.*`），与实盘行为一致
+- 资金费率维度用当前 ticker 近似、周线维度用日线聚合近似（结果 `notes` 中标注）
+
+```jsonc
+{
+  "ok": true, "command": "backtest", "interval": "Min60", "days": 30,
+  "results": [
+    { "ok": true, "strategy_mode": "combo", "signals": 5, "orders_placed": 15,
+      "trades": 4, "wins": 3, "losses": 1, "win_rate_pct": 75.0,
+      "net_pnl_usdt": 429.46, "gross_win_usdt": 465.1, "gross_loss_usdt": 36.4,
+      "profit_factor": 12.78, "avg_pnl_usdt": 107.4, "final_equity": 929.46,
+      "max_drawdown_pct": 16.9, "window": { "bars": 440, "price_change_pct": 4.2 },
+      "notes": ["资金费率维度使用当前费率近似"] },
+    { "ok": false, "strategy_mode": "xxx", "error": "..." }
+  ]
+}
+```
+
+> 提示：回测假设全自动连续交易，绝对收益数字偏高，应以**胜率/盈亏比/回撤的相对比较**为准。
+
 ---
 
 ## 2. POST 端点

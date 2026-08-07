@@ -434,6 +434,36 @@
         <div id="benchView" class="empty">尚未启动。勾选策略后点「启动对比」。</div>
       </section>
 
+      <section class="panel" id="backtestPanel">
+        <div class="section-head">
+          <h2>策略回测（历史检验）</h2>
+          <div class="section-actions">
+            <span id="backtestMeta" class="summary-meta">未运行</span>
+            <button id="backtestRunBtn" type="button">运行回测</button>
+          </div>
+        </div>
+        <div class="bench-controls">
+          <label class="inline-field">
+            <span>K 线周期</span>
+            <select id="backtestIntervalInput">
+              <option value="Min60" selected>1时</option>
+              <option value="Hour4">4时</option>
+              <option value="Day1">日</option>
+            </select>
+          </label>
+          <label class="inline-field">
+            <span>回测天数</span>
+            <select id="backtestDaysInput">
+              <option value="7">7 天</option>
+              <option value="30" selected>30 天</option>
+              <option value="90">90 天</option>
+            </select>
+          </label>
+          <p class="bench-hint">用 MEXC 历史 K 线回放全部策略（同一套限价挂单 + 0.5% 风控），立即看出哪个策略适合当前行情——比策略实验室等实时积累快得多。资金费率维度用当前值近似，周线维度用日线聚合近似。</p>
+        </div>
+        <div id="backtestView" class="empty">尚未运行。点「运行回测」用历史数据检验策略。</div>
+      </section>
+
       <section class="panel" id="reviewPanel">
         <div class="section-head">
           <h2>交易复盘</h2>

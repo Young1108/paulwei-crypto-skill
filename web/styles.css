@@ -1445,6 +1445,72 @@ select:focus {
   text-align: left;
 }
 
+/* ---------- 策略回测 ---------- */
+
+#backtestView {
+  background: var(--panel);
+  padding: 4px 14px 12px;
+}
+
+.bt-bar-cell {
+  position: relative;
+  min-width: 150px;
+}
+
+.bt-bar {
+  position: relative;
+  height: 12px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(63, 206, 138, 0.85), rgba(63, 206, 138, 0.35));
+}
+
+.bt-bar.negative {
+  background: linear-gradient(90deg, rgba(255, 111, 111, 0.35), rgba(255, 111, 111, 0.85));
+}
+
+.bt-bar .bt-bar-label {
+  position: absolute;
+  top: -2px;
+  left: calc(100% + 8px);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.bt-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 8px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 800;
+  color: #101318;
+  background: var(--muted);
+}
+
+.bt-rank.top1 {
+  background: #ffd666;
+}
+
+.bt-rank.top2 {
+  background: #d9dde3;
+}
+
+.bt-rank.top3 {
+  background: #e6a97c;
+}
+
+.bt-note {
+  margin: 8px 2px 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
 /* ---------- 交易复盘 ---------- */
 
 .review-body {

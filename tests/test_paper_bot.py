@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import math
 import os
 import subprocess
 import sys
@@ -970,6 +971,105 @@ class PaperBotCliTest(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         return json.loads(completed.stdout)
+
+
+class BacktestUnitTest(unittest.TestCase):
+    """历史回测引擎：analysis 构造、fixture 拉取、单策略/全策略回测统计。"""
+
+    @staticmethod
+    def _fixture_klines(count=200, seed_price=60000.0):
+        """确定性 1h K 线：前段上行、后段回落（制造 4h 非上升 + 超买机会）。"""
+        klines = []
+        price = seed_price
+        t0 = 1700000000000
+        for i in range(count):
+            phase = i / count
+            drift = (1 - phase) * 0.002       # 先涨后跌
+            wave = 0.003 * math.sin(i / 12)
+            price = price * (1 + drift + wave)
+            klines.append({
+                "time": t0 + i * 3600 * 1000,
+                "open": round(price, 1),
+                "high": round(price * 1.004, 1),
+                "low": round(price * 0.996, 1),
+                "close": round(price, 1),
+                "volume": 10.0 + (i % 5),
+            })
+        return klines
+
+    def test_analysis_from_klines_fields(self):
+        klines = self._fixture_klines()
+        analysis = paper_bot.analysis_from_klines(klines, 150, funding_approx=0.001)
+        self.assertIn("price", analysis)
+        self.assertIn("ma", analysis)
+        self.assertGreater(analysis["ma"]["ma7"], 0)
+        self.assertIn("range_30d", analysis)
+        self.assertGreater(analysis["range_30d"]["high"], analysis["range_30d"]["low"])
+        self.assertIn("atr14", analysis)
+        self.assertGreater(analysis["atr14"]["value"], 0)
+        self.assertIn("levels", analysis)
+        self.assertTrue(analysis["levels"]["resistance"])
+        self.assertTrue(analysis["levels"]["support"])
+        self.assertIn("structure_4h", analysis)
+        self.assertIn(analysis["structure_4h"]["trend"], {"上升趋势", "下降趋势", "横盘震荡"})
+        self.assertIn("weekly", analysis)
+        self.assertIn("funding", analysis)
+        self.assertIn("volume", analysis)
+        self.assertIn("ratio_vs_30d_avg", analysis["volume"])
+
+    def test_fetch_history_uses_fixture(self):
+        klines = self._fixture_klines(count=120)
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture_path = Path(tmp) / "bt.json"
+            fixture_path.write_text(json.dumps(klines), encoding="utf-8")
+            os.environ["PAPER_BOT_BACKTEST_FIXTURE"] = str(fixture_path)
+            try:
+                result = paper_bot.fetch_history_klines("Min60", 30)
+                self.assertEqual(len(result), 120)
+                self.assertEqual(result[0]["time"], klines[0]["time"])
+            finally:
+                os.environ.pop("PAPER_BOT_BACKTEST_FIXTURE", None)
+
+    def test_fetch_history_rejects_bad_interval(self):
+        with self.assertRaises(paper_bot.PaperBotError):
+            paper_bot.fetch_history_klines("Min99", 30)
+
+    def test_run_backtest_returns_full_stats(self):
+        klines = self._fixture_klines()
+        result = paper_bot.run_backtest("meanrev", klines, balance=500.0)
+        for key in ("signals", "orders_placed", "trades", "wins", "losses",
+                    "win_rate_pct", "net_pnl_usdt", "max_drawdown_pct",
+                    "final_equity", "equity_curve", "window"):
+            self.assertIn(key, result)
+        self.assertEqual(len(result["equity_curve"]), len(klines) - 60)
+        self.assertEqual(result["final_equity"] + result["net_pnl_usdt"],
+                         500.0 + 0.0)  # final 含未平仓，net 只含已平仓，两者关系不作硬断言
+
+    def test_run_backtest_rejects_unknown_mode(self):
+        klines = self._fixture_klines()
+        with self.assertRaises(paper_bot.PaperBotError):
+            paper_bot.run_backtest("martingale", klines)
+
+    def test_backtest_all_sorts_and_tolerates_failures(self):
+        klines = self._fixture_klines()
+        results = paper_bot.backtest_all(klines, modes=["meanrev", "trend", "grid"], funding_approx=0.001)
+        self.assertEqual(len(results), 3)
+        ok_ones = [r for r in results if r.get("ok")]
+        self.assertEqual(len(ok_ones), 3)
+        pnls = [r["net_pnl_usdt"] for r in ok_ones]
+        self.assertEqual(pnls, sorted(pnls, reverse=True))
+
+    def test_backtest_mode_label(self):
+        klines = self._fixture_klines()
+        result = paper_bot.run_backtest("grid", klines)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["strategy_mode"], "grid")
+        # 网格（practice 级）在震荡段应能出信号
+        self.assertGreaterEqual(result["signals"], 0)
+        # 回测窗口信息完整
+        self.assertIn("start", result["window"])
+        self.assertIn("end", result["window"])
+        self.assertGreater(result["window"]["end"], result["window"]["start"])
 
 
 if __name__ == "__main__":

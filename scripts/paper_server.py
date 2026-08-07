@@ -656,6 +656,9 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/bench/status":
             self.send_json({"ok": True, "command": "bench/status", "bench": BENCH.snapshot()})
             return
+        if parsed.path == "/api/backtest":
+            self.handle_backtest(parse_qs(parsed.query))
+            return
         if parsed.path == "/api/reviews":
             self.handle_api("reviews", {})
             return
@@ -669,6 +672,28 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
                     return paper_bot.command_status(args)
         except paper_bot.PaperBotError:
             return {"ok": False, "error": "Paper state not initialized."}
+
+    def handle_backtest(self, params):
+        """历史回测：拉历史 K 线 → 全策略回测 → 返回统计排行。"""
+        try:
+            interval = params.get("interval", ["Min60"])[0]
+            days = params.get("days", ["30"])[0]
+            raw_modes = params.get("modes", [None])[0]
+            modes = [m.strip() for m in raw_modes.split(",") if m.strip()] if raw_modes else None
+            klines = paper_bot.fetch_history_klines(interval, days)
+            results = paper_bot.backtest_all(klines, modes=modes)
+            # 裁剪 equity_curve（前端表格不需要 10×N 点，省带宽）
+            for result in results:
+                result.pop("equity_curve", None)
+            self.send_json({
+                "ok": True,
+                "command": "backtest",
+                "interval": interval,
+                "days": days,
+                "results": results,
+            })
+        except paper_bot.PaperBotError as exc:
+            self.send_json({"ok": False, "error": str(exc)}, status=400)
 
     def handle_events(self):
         """SSE 事件流：状态变更立即推送，2 秒心跳兜底。前端 EventSource 订阅。"""
