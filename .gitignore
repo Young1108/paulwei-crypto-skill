@@ -6,6 +6,9 @@ data/paper_state.json
 data/paper_state.json.lock
 data/backups/
 data/bench/
+# AI 学习导师：API Key 与会话历史为本地敏感数据，绝不入库。
+data/tutor_config.json
+data/tutor_sessions.json
 scripts/data/
 .agents/skills/paulwei-crypto/data/paper_state.json
 

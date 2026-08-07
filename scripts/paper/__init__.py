@@ -13,6 +13,7 @@
 - execution   撮合与持仓执行（成交、止盈止损、权益快照）
 - reporting   绩效与状态报表
 - backtest    历史回测引擎（K 线分页拉取 + 复用生产撮合逻辑）
+- tutor       AI 学习导师（DeepSeek 苏格拉底式教学）
 - preflight   运行前自检
 - commands    CLI 子命令
 - cli         命令行入口
@@ -31,6 +32,7 @@ from .plan import *
 from .execution import *
 from .reporting import *
 from .backtest import *
+from .tutor import *
 from .preflight import *
 from .commands import *
 from .cli import build_parser, main

@@ -72,11 +72,12 @@ scripts/
 │   ├── execution.py                # 撮合：成交/止盈止损/权益快照
 │   ├── reporting.py                # 报表：绩效/风控/状态载荷/复盘/归因
 │   ├── backtest.py                 # 历史回测引擎（K 线分页拉取 + 复用生产撮合逻辑）
+│   ├── tutor.py                    # AI 学习导师（DeepSeek 苏格拉底式教学，配置/会话本地化）
 │   ├── preflight.py                # 运行前自检
 │   ├── commands.py                 # CLI 子命令实现（12 个 command_*）
 │   └── cli.py                      # argparse 命令行入口
 ├── paper_bot.py                    # 兼容门面（from paper import * + main）
-├── paper_server.py                 # Web 服务：HTTP API + 静态前端 + 自动循环 + SSE + Bench + 回测
+├── paper_server.py                 # Web 服务：HTTP API + 静态前端 + 自动循环 + SSE + Bench + 回测 + 导师
 ├── analyze.py                      # 市场结构分析（独立脚本，行情竞速）
 └── calibrate_short_setup.py        # 策略标定脚本（离线）
 
@@ -85,7 +86,7 @@ web/                                # 前端控制台（原生，零依赖）
 ├── styles.css                      # 设计 token + 全部样式（响应式）
 └── app.js                          # 交互逻辑（渲染/SSE/轮询/K线 canvas/回测）
 
-tests/                              # unittest 测试套件（95 用例）
+tests/                              # unittest 测试套件（101 用例）
 ├── test_paper_bot.py               # 引擎层测试（含回测引擎）
 └── test_paper_server.py            # 服务层测试（AutoTick/Bench 等）
 ```

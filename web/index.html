@@ -485,6 +485,51 @@
         </div>
       </section>
 
+      <section class="panel" id="tutorPanel">
+        <div class="section-head">
+          <h2>AI 学习导师（苏格拉底式）</h2>
+          <div class="section-actions">
+            <span id="tutorStatusText" class="summary-meta">未配置 API Key</span>
+            <button id="tutorClearBtn" class="ghost" type="button">清空会话</button>
+            <button id="tutorConfigToggle" class="ghost" type="button">配置</button>
+          </div>
+        </div>
+        <div class="tutor-config" id="tutorConfigBox" hidden>
+          <label class="inline-field tutor-field">
+            <span>DeepSeek API Key</span>
+            <input id="tutorKeyInput" type="password" placeholder="sk-…（仅存本机，不入库）">
+          </label>
+          <label class="inline-field tutor-field">
+            <span>模型</span>
+            <select id="tutorModelInput">
+              <option value="deepseek-chat">deepseek-chat（推荐）</option>
+              <option value="deepseek-reasoner">deepseek-reasoner</option>
+            </select>
+          </label>
+          <button id="tutorSaveBtn" type="button">保存配置</button>
+          <p class="bench-hint">Key 保存在本机 data/tutor_config.json（gitignore，不入库）。没有 Key 可到 platform.deepseek.com 申请。</p>
+        </div>
+        <div class="tutor-mode" id="tutorModeGroup">
+          <label class="mode-option tutor-mode-option">
+            <input type="radio" name="tutorMode" id="tutorModeChat" value="chat" checked>
+            <span>自由问答</span>
+            <small>随时提问，导师解答</small>
+          </label>
+          <label class="mode-option tutor-mode-option">
+            <input type="radio" name="tutorMode" id="tutorModeSocratic" value="socratic">
+            <span>反问教学</span>
+            <small>导师提问，引导你思考</small>
+          </label>
+        </div>
+        <div id="tutorMessages" class="tutor-messages">
+          <div class="tutor-msg tutor-bot">我是你的交易学习导师，基于 Paul Wei 交易哲学 + 你本机的实操数据（行情/持仓/复盘/回测）教学。<br>点「反问教学」开一节苏格拉底课，或直接在下方提问。</div>
+        </div>
+        <div class="tutor-input">
+          <textarea id="tutorInput" rows="2" placeholder="输入你的问题…（Enter 发送，Shift+Enter 换行）"></textarea>
+          <button id="tutorSendBtn" type="button">发送</button>
+        </div>
+      </section>
+
       <section class="panel">
         <div class="section-head">
           <h2>风险 / 事件</h2>

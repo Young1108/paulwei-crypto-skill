@@ -210,6 +210,32 @@ python3 scripts/paper_bot.py backtest --interval Min60 --days 30 --modes combo,m
 
 ---
 
+## 1.13 AI 学习导师端点
+
+导师模块（DeepSeek 驱动，苏格拉底式教学）。**API Key 只存本机 `data/tutor_config.json`（gitignore），任何响应都不返回完整 Key（仅掩码）。**
+
+| 路径 | 方法 | 说明 |
+|---|---|---|
+| `/api/tutor/config` | GET | 配置状态：`{configured, api_key_masked, model, base_url, session_count}` |
+| `/api/tutor/config` | POST | 保存配置 `{api_key?, model?, base_url?}`（api_key 留空则保持原值）；返回配置状态 |
+| `/api/tutor/chat` | POST | 对话 `{message, mode: "chat"\|"socratic", reset?}` → `{reply, session_count, ...}` |
+| `/api/tutor/clear` | POST | 清空学习会话 |
+
+**苏格拉底模式**：`reset=true`（或会话为空）时，导师注入「当前实操数据」上下文并以**只问一个引导性问题**开场；随后多轮对话中导师评估回答并追问/纠正，最后总结。
+
+**个性化上下文**：每条对话自动注入当前账本（行情/权益/持仓/最近交易）与最近回测 Top3——导师基于你的真实数据教学。
+
+```jsonc
+// POST /api/tutor/chat {"message": "为什么做空也要限价挂单？", "mode": "socratic"}
+{
+  "ok": true, "command": "tutor/chat", "mode": "socratic",
+  "reply": "好问题。先想一下：如果市价卖出，你会以什么价格成交？这和『等价格来』的原则有什么关系？",
+  "session_count": 3, "configured": true
+}
+```
+
+---
+
 ## 2. POST 端点
 
 统一入参 JSON body；响应含 `command` 字段标识。

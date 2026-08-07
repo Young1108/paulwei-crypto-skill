@@ -1117,5 +1117,80 @@ class BacktestUnitTest(unittest.TestCase):
                 env.pop("PAPER_BOT_BACKTEST_FIXTURE", None)
 
 
+class TutorUnitTest(unittest.TestCase):
+    """AI 学习导师：配置掩码、会话持久化、prompt 构建、苏格拉底模式（mock LLM）。"""
+
+    def setUp(self):
+        from unittest import mock as _mock
+        self._mock = _mock
+        # 隔离真实 data/：patch tutor 模块本体（import * 只拷贝值，必须 patch 模块级全局）
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp_path = Path(self._tmp.name)
+        self._config_patcher = _mock.patch(
+            "paper.tutor.TUTOR_CONFIG_PATH", tmp_path / "tutor_config.json")
+        self._session_patcher = _mock.patch(
+            "paper.tutor.TUTOR_SESSION_PATH", tmp_path / "tutor_sessions.json")
+        self._config_patcher.start()
+        self._session_patcher.start()
+
+    def tearDown(self):
+        self._config_patcher.stop()
+        self._session_patcher.stop()
+        self._tmp.cleanup()
+
+    def _configure(self):
+        paper_bot.save_tutor_config({"api_key": "sk-test1234567890", "model": "deepseek-chat"})
+
+    def test_config_mask_never_exposes_key(self):
+        self._configure()
+        status = paper_bot.tutor_status()
+        self.assertTrue(status["configured"])
+        self.assertNotIn("sk-test1234567890", json.dumps(status))
+        self.assertIn("****", status["api_key_masked"])
+
+    def test_tutor_chat_requires_key(self):
+        with self.assertRaises(paper_bot.PaperBotError):
+            paper_bot.tutor_chat("hi")
+
+    def test_tutor_chat_builds_and_persists_session(self):
+        self._configure()
+        with self._mock.patch("paper.tutor._call_deepseek", return_value="导师回复") as mocked:
+            result = paper_bot.tutor_chat("什么是限价挂单？", mode="chat")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["reply"], "导师回复")
+        self.assertEqual(result["session_count"], 2)  # user + assistant
+        # 第二轮延续会话（调用时 history 包含 system + 上一轮 user/assistant）
+        with self._mock.patch("paper.tutor._call_deepseek", return_value="第二轮") as mocked:
+            result2 = paper_bot.tutor_chat("再问一个")
+        self.assertEqual(result2["session_count"], 4)
+        # 发送给 LLM 的消息里带上了历史（call_args 保存引用，末尾已追加 assistant）
+        history = mocked.call_args[0][0]
+        self.assertEqual(history[-2]["role"], "user")
+        self.assertEqual(history[-3]["role"], "assistant")
+
+    def test_tutor_socratic_reset_starts_lesson_with_context(self):
+        self._configure()
+        with self._mock.patch("paper.tutor._call_deepseek", return_value="先思考一个问题…") as mocked:
+            result = paper_bot.tutor_chat("开始上课", mode="socratic", reset=True)
+        self.assertTrue(result["ok"])
+        history = mocked.call_args[0][0]
+        # 苏格拉底开课：system 引导注入实操数据 + 只提问指令
+        self.assertIn("【当前实操数据】", history[1]["content"])
+        self.assertIn("只问一个引导性问题", history[1]["content"])
+        # 用户消息存在（call_args 保存引用，末尾已追加 assistant，取倒数第二条）
+        self.assertEqual(history[-2]["role"], "user")
+        self.assertEqual(history[-2]["content"], "开始上课")
+
+    def test_tutor_rejects_bad_mode(self):
+        self._configure()
+        with self.assertRaises(paper_bot.PaperBotError):
+            paper_bot.tutor_chat("hi", mode="bad")
+
+    def test_tutor_system_prompt_contains_knowledge(self):
+        prompt = paper_bot.build_system_prompt()
+        for keyword in ("苏格拉底", "不追价", "combo", "2%", "0.5%", "限价挂单"):
+            self.assertIn(keyword, prompt)
+
+
 if __name__ == "__main__":
     unittest.main()

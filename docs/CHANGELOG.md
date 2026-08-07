@@ -6,6 +6,19 @@
 
 ## [Unreleased] — 2026-08-07
 
+### Added — AI 学习导师（苏格拉底式教学，参考 DeepTutor）
+
+- 新增 `scripts/paper/tutor.py`：DeepSeek 驱动的交易教学引擎
+  - **零依赖**：OpenAI 兼容 API 用 urllib 直调（`_call_deepseek`）；模型 `deepseek-chat`/`deepseek-reasoner`
+  - **本地化与安全**：API Key 存 `data/tutor_config.json`、会话存 `data/tutor_sessions.json`（均 gitignore）；任何响应只返回掩码 Key（`sk-****abcd`）
+  - **苏格拉底教学法**（参考 HKUDS/DeepTutor）：system prompt 内嵌知识库（Paul Wei 哲学/10 策略/风控/复盘）+ 反问引导规则——先提问→评估→追问/纠正→总结，一次一个知识点
+  - **个性化**：每条对话注入当前实操数据（行情/权益/持仓/最近交易/回测 Top3）；socratic 开课自动注入「只问一个引导性问题」指令
+  - 会话持久化（保留最近 40 条）、`reset` 开新课、`clear` 清空
+- API：`GET/POST /api/tutor/config`、`POST /api/tutor/chat`（mode: chat/socratic）、`POST /api/tutor/clear`
+- 前端「AI 学习导师」面板（复盘之后）：消息气泡聊天 UI（bot 左/user 右）、自由问答/反问教学模式切换、API Key 配置区（password 输入 + 掩码状态）、清空会话、Enter 发送、发送 loading
+- **测试**：新增 6 用例（配置掩码不泄露、未配置拒绝、会话持久化、socratic 开课注入、非法 mode、知识库 prompt）；**101 全过**（patch 模块本体隔离真实 data/，`import *` 只拷贝值的坑已记）
+- 文档：README 特性、API.md §1.13、ARCHITECTURE 模块、CHANGELOG
+
 ### Added — 回测生态完善（CLI / 曲线对比 / 逐笔展开 / 实验室联动）
 
 - **CLI `backtest` 子命令**：`paper_bot.py backtest --interval Min60 --days 30 --modes combo,meanrev`，不依赖账本，输出 JSON 统计（裁剪曲线）

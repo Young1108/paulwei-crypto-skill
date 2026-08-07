@@ -659,6 +659,9 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/backtest":
             self.handle_backtest(parse_qs(parsed.query))
             return
+        if parsed.path == "/api/tutor/config":
+            self.send_json(paper_bot.tutor_status())
+            return
         if parsed.path == "/api/reviews":
             self.handle_api("reviews", {})
             return
@@ -875,6 +878,28 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
                 return
             if action == "bench/stop":
                 self.send_json({"ok": True, "command": "bench/stop", "bench": BENCH.stop()})
+                return
+            if action == "tutor/config":
+                try:
+                    self.send_json(paper_bot.save_tutor_config(payload.get("config") or payload))
+                except paper_bot.PaperBotError as exc:
+                    self.send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+            if action == "tutor/chat":
+                try:
+                    result = paper_bot.tutor_chat(
+                        payload.get("message", ""),
+                        mode=payload.get("mode", "chat"),
+                        reset=bool(payload.get("reset", False)),
+                        state_path=self.state_path(),
+                    )
+                    result["command"] = "tutor/chat"
+                    self.send_json(result)
+                except paper_bot.PaperBotError as exc:
+                    self.send_json({"ok": False, "error": str(exc)}, status=400)
+                return
+            if action == "tutor/clear":
+                self.send_json(paper_bot.clear_session())
                 return
             if action == "reviews":
                 args = SimpleNamespace(state_path=self.state_path())

@@ -58,6 +58,17 @@ const els = {
   backtestCurveCanvas: document.querySelector("#backtestCurveCanvas"),
   backtestCurveLegend: document.querySelector("#backtestCurveLegend"),
   backtestCurveMeta: document.querySelector("#backtestCurveMeta"),
+  tutorStatusText: document.querySelector("#tutorStatusText"),
+  tutorConfigToggle: document.querySelector("#tutorConfigToggle"),
+  tutorConfigBox: document.querySelector("#tutorConfigBox"),
+  tutorKeyInput: document.querySelector("#tutorKeyInput"),
+  tutorModelInput: document.querySelector("#tutorModelInput"),
+  tutorSaveBtn: document.querySelector("#tutorSaveBtn"),
+  tutorModeGroup: document.querySelector("#tutorModeGroup"),
+  tutorMessages: document.querySelector("#tutorMessages"),
+  tutorInput: document.querySelector("#tutorInput"),
+  tutorSendBtn: document.querySelector("#tutorSendBtn"),
+  tutorClearBtn: document.querySelector("#tutorClearBtn"),
   reviewCountBadge: document.querySelector("#reviewCountBadge"),
   breakdownView: document.querySelector("#breakdownView"),
   reviewsView: document.querySelector("#reviewsView"),
@@ -1758,6 +1769,111 @@ bindLoading(els.backtestRunBtn, async () => {
   await runBacktest(false);
 });
 
+/* ---------- AI 学习导师（苏格拉底式） ---------- */
+
+let tutorSessionStarted = false; // 是否已产生过对话（决定 socratic 首条是否 reset）
+
+function appendTutorMessage(role, text) {
+  if (!els.tutorMessages) return;
+  const node = document.createElement("div");
+  node.className = `tutor-msg ${role === "user" ? "tutor-user" : "tutor-bot"}`;
+  node.textContent = text;
+  els.tutorMessages.appendChild(node);
+  els.tutorMessages.scrollTop = els.tutorMessages.scrollHeight;
+  return node;
+}
+
+function currentTutorMode() {
+  const checked = els.tutorModeGroup?.querySelector('input[name="tutorMode"]:checked');
+  return checked ? checked.value : "chat";
+}
+
+async function refreshTutorStatus() {
+  try {
+    const payload = await api("/api/tutor/config");
+    if (!els.tutorStatusText) return;
+    const status = payload.configured
+      ? `已配置 · ${escapeHtml(payload.model)} · ${escapeHtml(payload.api_key_masked || "")}`
+      : "未配置 API Key";
+    els.tutorStatusText.textContent = status;
+    els.tutorStatusText.className = payload.configured ? "summary-meta positive" : "summary-meta";
+    if (payload.model && els.tutorModelInput) els.tutorModelInput.value = payload.model;
+  } catch (_error) {
+    // api() 已 toast
+  }
+}
+
+async function sendTutorMessage() {
+  const text = els.tutorInput.value.trim();
+  if (!text) return;
+  const mode = currentTutorMode();
+  els.tutorInput.value = "";
+  appendTutorMessage("user", text);
+  const typing = appendTutorMessage("bot", "导师思考中…");
+  typing.classList.add("tutor-typing");
+  try {
+    // socratic 模式且尚无对话时开新课（reset 让导师先提问）
+    const reset = mode === "socratic" && !tutorSessionStarted;
+    const payload = await api("/api/tutor/chat", {
+      message: text,
+      mode,
+      reset,
+    });
+    tutorSessionStarted = true;
+    typing.remove();
+    appendTutorMessage("bot", payload.reply);
+  } catch (_error) {
+    typing.remove();
+    appendTutorMessage("bot", "调用失败：请确认已配置正确的 API Key 与网络（详情见上方 toast）。");
+  }
+}
+
+els.tutorConfigToggle?.addEventListener("click", () => {
+  if (els.tutorConfigBox) els.tutorConfigBox.hidden = !els.tutorConfigBox.hidden;
+});
+
+bindLoading(els.tutorSaveBtn, async () => {
+  const key = els.tutorKeyInput.value.trim();
+  const payload = await api("/api/tutor/config", {
+    api_key: key || undefined,
+    model: els.tutorModelInput.value,
+  });
+  els.tutorKeyInput.value = ""; // 不回显 Key
+  log("保存导师配置", payload);
+  toast(payload.configured ? "导师配置已保存。" : "配置已保存（未填 Key）。", "ok");
+  await refreshTutorStatus();
+});
+
+els.tutorSendBtn?.addEventListener("click", () => {
+  sendTutorMessage().catch(() => {});
+});
+
+els.tutorInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    sendTutorMessage().catch(() => {});
+  }
+});
+
+els.tutorClearBtn?.addEventListener("click", async () => {
+  try {
+    await api("/api/tutor/clear", {});
+    if (els.tutorMessages) els.tutorMessages.innerHTML = "";
+    tutorSessionStarted = false;
+    appendTutorMessage("bot", "会话已清空。点「反问教学」开一节新苏格拉底课，或直接提问。");
+    toast("学习会话已清空。", "ok");
+  } catch (_error) {
+    // api() 已 toast
+  }
+});
+
+els.tutorModeGroup?.addEventListener("change", () => {
+  const mode = currentTutorMode();
+  if (mode === "socratic" && !tutorSessionStarted) {
+    appendTutorMessage("bot", "已切换到反问教学。发送任意内容开始新课——我会先根据你的实操数据提出一个问题，你来回答，我再追问。");
+  }
+});
+
 /* ---------- 交易复盘 ---------- */
 
 let lastReviewRefresh = 0;
@@ -1938,6 +2054,7 @@ fetchKlines();
 refreshBench();
 refreshReviews();
 runBacktest(true); // 启动静默跑一次策略回测（后端缓存 10 分钟，二次秒回）
+refreshTutorStatus(); // 启动加载导师配置状态
 // 预热常用周期（并行静默）：让首次切换任意周期即命中后端缓存，秒开渲染
 ["Min1", "Min5", "Hour4", "Day1"].forEach((interval) => {
   fetch(`/api/klines?interval=${interval}&limit=120`).catch(() => {});
