@@ -6,10 +6,20 @@
 
 ## [Unreleased] — 2026-08-07
 
+### Changed — 导师切换 DeepSeek 原生 Responses API + 模型自由填写
+
+- **调用升级为 DeepSeek 官方原生 Responses API**（`POST {base_url}/responses`，OpenAI Responses 格式，官方文档 api-docs.deepseek.com/guides/responses_api）
+  - 请求：`model` + `instructions`（系统提示）+ `input`（对话消息数组，Responses API 无状态需自带历史）+ `temperature` + `max_output_tokens`
+  - 响应解析：`output[]` → `message` item → `content[]` 的 `output_text` 拼接（`_extract_output_text`）
+  - 会话拆分：知识库 prompt 作为 `instructions`，引导 system + user/assistant 历史作为 `input`（切片传递）
+- **模型名自由填写**（cc-switch 风格）：配置校验从白名单改为任意非空字符串；默认模型 `deepseek-v4-flash`（Responses API 当前唯一官方支持，v4-pro 8 月初加入）
+- 前端：模型下拉改为自由文本输入框（默认 `deepseek-v4-flash`，placeholder 提示可填自定义网关模型名）
+- **测试**：105 全过（新增 Responses 请求格式/端点断言、output 解析、API 错误转译、自由模型名；下划线函数 `_call_deepseek` 需经 `paper.tutor` 模块引用——`import *` 不导出）
+
 ### Added — AI 学习导师（苏格拉底式教学，参考 DeepTutor）
 
 - 新增 `scripts/paper/tutor.py`：DeepSeek 驱动的交易教学引擎
-  - **零依赖**：OpenAI 兼容 API 用 urllib 直调（`_call_deepseek`）；模型 `deepseek-chat`/`deepseek-reasoner`
+  - **零依赖**：Responses API 用 urllib 直调；模型自由填写（默认 `deepseek-v4-flash`）
   - **本地化与安全**：API Key 存 `data/tutor_config.json`、会话存 `data/tutor_sessions.json`（均 gitignore）；任何响应只返回掩码 Key（`sk-****abcd`）
   - **苏格拉底教学法**（参考 HKUDS/DeepTutor）：system prompt 内嵌知识库（Paul Wei 哲学/10 策略/风控/复盘）+ 反问引导规则——先提问→评估→追问/纠正→总结，一次一个知识点
   - **个性化**：每条对话注入当前实操数据（行情/权益/持仓/最近交易/回测 Top3）；socratic 开课自动注入「只问一个引导性问题」指令

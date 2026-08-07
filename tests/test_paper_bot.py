@@ -1120,6 +1120,11 @@ class BacktestUnitTest(unittest.TestCase):
 class TutorUnitTest(unittest.TestCase):
     """AI 学习导师：配置掩码、会话持久化、prompt 构建、苏格拉底模式（mock LLM）。"""
 
+    @classmethod
+    def setUpClass(cls):
+        from paper import tutor as tutor_module
+        cls.tutor = tutor_module
+
     def setUp(self):
         from unittest import mock as _mock
         self._mock = _mock
@@ -1138,8 +1143,8 @@ class TutorUnitTest(unittest.TestCase):
         self._session_patcher.stop()
         self._tmp.cleanup()
 
-    def _configure(self):
-        paper_bot.save_tutor_config({"api_key": "sk-test1234567890", "model": "deepseek-chat"})
+    def _configure(self, model="deepseek-v4-flash"):
+        return paper_bot.save_tutor_config({"api_key": "sk-test1234567890", "model": model})
 
     def test_config_mask_never_exposes_key(self):
         self._configure()
@@ -1147,6 +1152,13 @@ class TutorUnitTest(unittest.TestCase):
         self.assertTrue(status["configured"])
         self.assertNotIn("sk-test1234567890", json.dumps(status))
         self.assertIn("****", status["api_key_masked"])
+
+    def test_config_accepts_freeform_model(self):
+        # 模型名自由填写（cc-switch 风格，任意非空字符串）
+        status = self._configure("my-gateway-model:custom")
+        self.assertEqual(status["model"], "my-gateway-model:custom")
+        with self.assertRaises(paper_bot.PaperBotError):
+            paper_bot.save_tutor_config({"model": "   "})
 
     def test_tutor_chat_requires_key(self):
         with self.assertRaises(paper_bot.PaperBotError):
@@ -1163,23 +1175,27 @@ class TutorUnitTest(unittest.TestCase):
         with self._mock.patch("paper.tutor._call_deepseek", return_value="第二轮") as mocked:
             result2 = paper_bot.tutor_chat("再问一个")
         self.assertEqual(result2["session_count"], 4)
-        # 发送给 LLM 的消息里带上了历史（call_args 保存引用，末尾已追加 assistant）
-        history = mocked.call_args[0][0]
-        self.assertEqual(history[-2]["role"], "user")
-        self.assertEqual(history[-3]["role"], "assistant")
+        # Responses API 拆分：arg0=instructions（知识库），arg1=input_items（对话历史切片）
+        instructions, input_items = mocked.call_args[0][0], mocked.call_args[0][1]
+        self.assertIn("苏格拉底", instructions)
+        # 切片是拷贝：末尾即最新 user 消息，[-2] 为上一轮 assistant 回复
+        self.assertEqual(input_items[-1]["role"], "user")
+        self.assertEqual(input_items[-1]["content"], "再问一个")
+        self.assertEqual(input_items[-2]["role"], "assistant")
 
     def test_tutor_socratic_reset_starts_lesson_with_context(self):
         self._configure()
         with self._mock.patch("paper.tutor._call_deepseek", return_value="先思考一个问题…") as mocked:
             result = paper_bot.tutor_chat("开始上课", mode="socratic", reset=True)
         self.assertTrue(result["ok"])
-        history = mocked.call_args[0][0]
-        # 苏格拉底开课：system 引导注入实操数据 + 只提问指令
-        self.assertIn("【当前实操数据】", history[1]["content"])
-        self.assertIn("只问一个引导性问题", history[1]["content"])
-        # 用户消息存在（call_args 保存引用，末尾已追加 assistant，取倒数第二条）
-        self.assertEqual(history[-2]["role"], "user")
-        self.assertEqual(history[-2]["content"], "开始上课")
+        instructions, input_items = mocked.call_args[0][0], mocked.call_args[0][1]
+        # 知识库在 instructions；苏格拉底引导 system 作为 input 首条
+        self.assertIn("苏格拉底", instructions)
+        self.assertIn("【当前实操数据】", input_items[0]["content"])
+        self.assertIn("只问一个引导性问题", input_items[0]["content"])
+        # 切片是拷贝：末尾即最新 user 消息（"开始上课"）
+        self.assertEqual(input_items[-1]["role"], "user")
+        self.assertEqual(input_items[-1]["content"], "开始上课")
 
     def test_tutor_rejects_bad_mode(self):
         self._configure()
@@ -1190,6 +1206,69 @@ class TutorUnitTest(unittest.TestCase):
         prompt = paper_bot.build_system_prompt()
         for keyword in ("苏格拉底", "不追价", "combo", "2%", "0.5%", "限价挂单"):
             self.assertIn(keyword, prompt)
+
+    def test_call_deepseek_uses_responses_api(self):
+        """验证走 DeepSeek 原生 Responses API：端点 /responses、instructions/input 格式、output 解析。"""
+        class FakeResponse:
+            def __init__(self, body):
+                self._body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(self._body).encode("utf-8")
+
+        fake_body = {
+            "id": "resp_xxx",
+            "object": "response",
+            "output": [
+                {"type": "reasoning", "summary": []},
+                {"type": "message", "role": "assistant", "content": [
+                    {"type": "output_text", "text": "先思考：市价单会成交在什么价位？"},
+                    {"type": "output_text", "text": "（追问）"}
+                ]},
+            ],
+        }
+        with self._mock.patch("paper.tutor.urlopen", return_value=FakeResponse(fake_body)) as mocked:
+            reply = self.tutor._call_deepseek(
+                "instructions...", [{"role": "user", "content": "hi"}],
+                "sk-test", "deepseek-v4-flash", "https://api.deepseek.com",
+            )
+        self.assertEqual(reply, "先思考：市价单会成交在什么价位？（追问）")
+        request = mocked.call_args[0][0]
+        self.assertEqual(request.full_url, "https://api.deepseek.com/responses")
+        self.assertEqual(request.get_header("Authorization"), "Bearer sk-test")
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["model"], "deepseek-v4-flash")
+        self.assertEqual(payload["instructions"], "instructions...")
+        self.assertEqual(payload["input"], [{"role": "user", "content": "hi"}])
+        self.assertFalse(payload["stream"])
+        self.assertNotIn("messages", payload)  # Responses API 用 input 而非 messages
+
+    def test_call_deepseek_reports_api_error(self):
+        from urllib.error import HTTPError
+        with self._mock.patch("paper.tutor.urlopen", side_effect=HTTPError(
+                "https://api.deepseek.com/responses", 401, "Unauthorized", None, None)):
+            with self.assertRaises(paper_bot.PaperBotError) as ctx:
+                self.tutor._call_deepseek("i", [], "sk-test", "deepseek-v4-flash", "https://api.deepseek.com")
+        self.assertIn("401", str(ctx.exception))
+
+    def test_extract_output_text_variants(self):
+        # 空/无文本 → 抛错
+        with self.assertRaises(paper_bot.PaperBotError):
+            self.tutor._extract_output_text({"output": []})
+        with self.assertRaises(paper_bot.PaperBotError):
+            self.tutor._extract_output_text({"output": [{"type": "reasoning"}]})
+        # 正常
+        text = self.tutor._extract_output_text({"output": [
+            {"type": "message", "content": [{"type": "output_text", "text": "A"}]},
+            {"type": "message", "content": [{"type": "output_text", "text": "B"}]},
+        ]})
+        self.assertEqual(text, "AB")
 
 
 if __name__ == "__main__":

@@ -500,14 +500,11 @@
             <input id="tutorKeyInput" type="password" placeholder="sk-…（仅存本机，不入库）">
           </label>
           <label class="inline-field tutor-field">
-            <span>模型</span>
-            <select id="tutorModelInput">
-              <option value="deepseek-chat">deepseek-chat（推荐）</option>
-              <option value="deepseek-reasoner">deepseek-reasoner</option>
-            </select>
+            <span>模型（自由填写）</span>
+            <input id="tutorModelInput" type="text" value="deepseek-v4-flash" placeholder="deepseek-v4-flash / deepseek-chat / 自定义网关模型名…">
           </label>
           <button id="tutorSaveBtn" type="button">保存配置</button>
-          <p class="bench-hint">Key 保存在本机 data/tutor_config.json（gitignore，不入库）。没有 Key 可到 platform.deepseek.com 申请。</p>
+          <p class="bench-hint">Key 保存在本机 data/tutor_config.json（gitignore，不入库）。没有 Key 可到 platform.deepseek.com 申请。模型名自由填写（Responses API 当前官方模型：deepseek-v4-flash）。</p>
         </div>
         <div class="tutor-mode" id="tutorModeGroup">
           <label class="mode-option tutor-mode-option">

@@ -212,7 +212,9 @@ python3 scripts/paper_bot.py backtest --interval Min60 --days 30 --modes combo,m
 
 ## 1.13 AI 学习导师端点
 
-导师模块（DeepSeek 驱动，苏格拉底式教学）。**API Key 只存本机 `data/tutor_config.json`（gitignore），任何响应都不返回完整 Key（仅掩码）。**
+导师模块（DeepSeek **原生 Responses API** 驱动，苏格拉底式教学）。**API Key 只存本机 `data/tutor_config.json`（gitignore），任何响应都不返回完整 Key（仅掩码）。**
+
+**模型**：自由填写任意字符串（cc-switch 风格，兼容自定义网关模型名）；默认 `deepseek-v4-flash`（DeepSeek Responses API 当前官方支持；`deepseek-v4-pro` 于 2026 年 8 月初加入）。后端请求走 `POST {base_url}/responses`（OpenAI Responses 格式：`instructions`=系统提示、`input`=对话消息数组，无状态 API 自带完整历史）。
 
 | 路径 | 方法 | 说明 |
 |---|---|---|

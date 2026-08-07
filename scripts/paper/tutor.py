@@ -22,12 +22,14 @@ from .constants import ROOT_DIR, PaperBotError
 TUTOR_CONFIG_PATH = ROOT_DIR / "data" / "tutor_config.json"
 TUTOR_SESSION_PATH = ROOT_DIR / "data" / "tutor_sessions.json"
 DEEPSEEK_API_BASE = "https://api.deepseek.com"
-CHAT_COMPLETIONS_PATH = "/chat/completions"
-DEFAULT_MODEL = "deepseek-chat"
-SUPPORTED_MODELS = ("deepseek-chat", "deepseek-reasoner")
+# DeepSeek 原生 Responses API（OpenAI Responses 格式，官方文档：
+# https://api-docs.deepseek.com/guides/responses_api）。端点为 base_url + /responses。
+RESPONSES_PATH = "/responses"
+DEFAULT_MODEL = "deepseek-v4-flash"   # Responses API 当前唯一支持模型（v4-pro 8 月初加入）
 MAX_HISTORY_MESSAGES = 40          # 会话保留最近 N 条（防 token 膨胀）
 REQUEST_TIMEOUT_SECONDS = 60
 MAX_RESPONSE_CHARS = 12000
+MAX_OUTPUT_TOKENS = 2000
 
 # 教学模式
 MODE_CHAT = "chat"                 # 自由问答指导
@@ -67,9 +69,9 @@ def save_tutor_config(raw_config):
     model = raw_config.get("model")
     if model:
         model = str(model).strip()
-        if model not in SUPPORTED_MODELS:
-            raise PaperBotError(f"model must be one of {SUPPORTED_MODELS}.")
-        config["model"] = model
+        if not model:
+            raise PaperBotError("model must not be empty.")
+        config["model"] = model   # 模型名自由填写（兼容自定义/网关模型名，如 cc-switch 风格）
     TUTOR_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     with TUTOR_CONFIG_PATH.open("w", encoding="utf-8") as handle:
         json.dump(config, handle, ensure_ascii=False, indent=2)
@@ -218,19 +220,41 @@ def build_context_payload(state_path=None):
 
 
 # ---------------------------------------------------------------------------
-# DeepSeek 调用（OpenAI 兼容，零依赖）
+# DeepSeek 调用（官方原生 Responses API，OpenAI Responses 格式，零依赖）
 # ---------------------------------------------------------------------------
 
-def _call_deepseek(messages, api_key, model, base_url, temperature=0.6):
-    """调用 DeepSeek Chat Completions API。返回回复文本。"""
+def _extract_output_text(body):
+    """从 Responses API 响应中提取输出文本（output[] → message → output_text）。"""
+    outputs = body.get("output", []) if isinstance(body, dict) else []
+    parts = []
+    for item in outputs:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        content = item.get("content") or []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "output_text":
+                parts.append(part.get("text", ""))
+    text = "".join(parts).strip()
+    if not text:
+        raise PaperBotError(f"DeepSeek 响应无输出文本: {str(body)[:200]}")
+    return text
+
+
+def _call_deepseek(instructions, input_items, api_key, model, base_url, temperature=0.6):
+    """调用 DeepSeek 原生 Responses API（POST {base_url}/responses）。返回回复文本。
+
+    - instructions：系统提示（作为第一条 system 消息）
+    - input_items：对话历史消息数组（Responses API 无状态，需自带完整上下文）
+    """
     if not api_key:
         raise PaperBotError("尚未配置 DeepSeek API Key。请在「AI 学习导师」面板右上角配置。")
-    endpoint = f"{base_url.rstrip('/')}{CHAT_COMPLETIONS_PATH}"
+    endpoint = f"{base_url.rstrip('/')}{RESPONSES_PATH}"
     payload = {
         "model": model,
-        "messages": messages,
+        "instructions": instructions,
+        "input": input_items,
         "temperature": temperature,
-        "max_tokens": 2000,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
         "stream": False,
     }
     request = Request(
@@ -257,11 +281,8 @@ def _call_deepseek(messages, api_key, model, base_url, temperature=0.6):
     except OSError as exc:
         raise PaperBotError(f"DeepSeek API 请求失败: {exc}") from exc
 
-    try:
-        content = body["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise PaperBotError(f"DeepSeek 响应格式异常: {str(body)[:200]}") from exc
-    return str(content)[:MAX_RESPONSE_CHARS]
+    content = _extract_output_text(body)
+    return content[:MAX_RESPONSE_CHARS]
 
 
 # ---------------------------------------------------------------------------
@@ -302,7 +323,11 @@ def tutor_chat(message, mode=MODE_CHAT, reset=False, state_path=None):
         }]
 
     history.append({"role": "user", "content": message})
-    reply = _call_deepseek(history, config["api_key"], config["model"], config["base_url"])
+
+    # Responses API 拆分：第一条 system 作为 instructions，其余（引导 system + 对话）作为 input
+    instructions = history[0]["content"] if history and history[0].get("role") == "system" else build_system_prompt()
+    input_items = history[1:] if history and history[0].get("role") == "system" else history
+    reply = _call_deepseek(instructions, input_items, config["api_key"], config["model"], config["base_url"])
     history.append({"role": "assistant", "content": reply})
     _save_session(history)
 
