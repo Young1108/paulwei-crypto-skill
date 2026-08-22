@@ -223,9 +223,9 @@ python3 scripts/paper_bot.py backtest --interval Min60 --days 30 --modes combo,m
 | `/api/tutor/chat` | POST | 对话 `{message, mode: "chat"\|"socratic", reset?}` → `{reply, session_count, ...}` |
 | `/api/tutor/clear` | POST | 清空学习会话 |
 
-**苏格拉底模式**：`reset=true`（或会话为空）时，导师注入「当前实操数据」上下文并以**只问一个引导性问题**开场；随后多轮对话中导师评估回答并追问/纠正，最后总结。
+**苏格拉底模式**：`reset=true`（或会话为空）时，导师注入教学指令并以**只问一个引导性问题**开场；随后多轮对话中导师评估回答并追问/纠正，最后总结。
 
-**个性化上下文**：每条对话自动注入当前账本（行情/权益/持仓/最近交易）与最近回测 Top3——导师基于你的真实数据教学。
+**个性化上下文**：**每轮对话**都会动态刷新注入最新实操数据（实时行情/账户权益/持仓与未实现盈亏/挂单/最近 5 笔交易/策略归因/策略实验室战绩/回测 Top3）——模拟跑盘后的新结果即时可见，导师必须引用这些真实数字教学。
 
 ```jsonc
 // POST /api/tutor/chat {"message": "为什么做空也要限价挂单？", "mode": "socratic"}

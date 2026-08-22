@@ -6,6 +6,17 @@
 
 ## [Unreleased] — 2026-08-07
 
+### Fixed — 导师每轮注入实时实操数据（模拟跑盘结果即时可见）
+
+- **根因**：实操数据只在苏格拉底开课瞬间注入一次，chat 模式完全不注入，且内容缺少实时行情/持仓细节/策略实验室战绩
+- **重构 `build_context_payload`**：每轮对话动态拼装完整实操上下文——
+  实时行情（MEXC ticker：价格/24h/资金费率，失败降级）、账户权益与回撤、风控状态、
+  持仓明细（含未实现盈亏）、挂单/草案、最近 5 笔交易（策略/形态/原因/价格/盈亏）、
+  策略归因 Top3（按净盈亏）、**策略实验室战绩**（data/bench 各策略权益/交易/盈亏）、回测 Top3
+- **注入机制**：`tutor_chat` 每轮把「【当前实操数据】」拼进 Responses API 的 `instructions`（动态刷新），
+  教学引导 system 只保留指令不再内嵌数据；知识库 prompt 强化"必须引用真实数字教学"
+- **测试**：106 全过（新增实操上下文丰富性用例；tutor 相关测试 patch fetch_mexc 避免真实网络）
+
 ### Changed — 导师切换 DeepSeek 原生 Responses API + 模型自由填写
 
 - **调用升级为 DeepSeek 官方原生 Responses API**（`POST {base_url}/responses`，OpenAI Responses 格式，官方文档 api-docs.deepseek.com/guides/responses_api）

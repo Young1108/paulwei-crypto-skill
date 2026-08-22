@@ -1166,32 +1166,62 @@ class TutorUnitTest(unittest.TestCase):
 
     def test_tutor_chat_builds_and_persists_session(self):
         self._configure()
-        with self._mock.patch("paper.tutor._call_deepseek", return_value="导师回复") as mocked:
-            result = paper_bot.tutor_chat("什么是限价挂单？", mode="chat")
+        fake_ticker = {"lastPrice": 64000, "riseFallRate": 0.01, "fundingRate": 0.001}
+        with self._mock.patch("paper.market.fetch_mexc", return_value=fake_ticker):
+            with self._mock.patch("paper.tutor._call_deepseek", return_value="导师回复") as mocked:
+                result = paper_bot.tutor_chat("什么是限价挂单？", mode="chat")
         self.assertTrue(result["ok"])
         self.assertEqual(result["reply"], "导师回复")
         self.assertEqual(result["session_count"], 2)  # user + assistant
         # 第二轮延续会话（调用时 history 包含 system + 上一轮 user/assistant）
-        with self._mock.patch("paper.tutor._call_deepseek", return_value="第二轮") as mocked:
-            result2 = paper_bot.tutor_chat("再问一个")
+        with self._mock.patch("paper.market.fetch_mexc", return_value=fake_ticker):
+            with self._mock.patch("paper.tutor._call_deepseek", return_value="第二轮") as mocked:
+                result2 = paper_bot.tutor_chat("再问一个")
         self.assertEqual(result2["session_count"], 4)
-        # Responses API 拆分：arg0=instructions（知识库），arg1=input_items（对话历史切片）
+        # Responses API 拆分：arg0=instructions（知识库+实时实操数据），arg1=input_items（对话历史切片）
         instructions, input_items = mocked.call_args[0][0], mocked.call_args[0][1]
         self.assertIn("苏格拉底", instructions)
+        self.assertIn("当前实操数据", instructions)
         # 切片是拷贝：末尾即最新 user 消息，[-2] 为上一轮 assistant 回复
         self.assertEqual(input_items[-1]["role"], "user")
         self.assertEqual(input_items[-1]["content"], "再问一个")
         self.assertEqual(input_items[-2]["role"], "assistant")
 
+    def test_context_payload_rich_with_ledger(self):
+        """实操上下文覆盖实时行情/账户/持仓/最近交易/归因（模拟跑盘数据可见）。"""
+        fake_ticker = {"lastPrice": 64000, "riseFallRate": 0.01, "fundingRate": 0.001}
+        with self._mock.patch("paper.market.fetch_mexc", return_value=fake_ticker):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                state_path = Path(tmpdir) / "paper_state.json"
+                state = paper_bot.initial_state(500)
+                state["closed_trades"].append({
+                    "trade_id": "tr_t", "position_id": "pos_t", "symbol": "BTCUSDT",
+                    "side": "short", "contracts": 3, "entry_price": 64000.0,
+                    "exit_price": 63800.0, "gross_pnl": 6.0, "fee": 0.2,
+                    "realized_pnl": 5.8, "reason": "take_profit",
+                    "strategy_mode": "combo", "setup_type": "combo_confluence_short",
+                    "plan_reason": "2因子共振", "setup_checklist": {},
+                    "plan_stop_loss": 65000.0, "plan_take_profits": [63800.0],
+                    "opened_at": "2026-08-22T10:00:00Z", "closed_at": "2026-08-22T12:00:00Z",
+                })
+                paper_bot.save_state(state_path, state)
+                ctx = self.tutor.build_context_payload(str(state_path))
+        for keyword in ("实时行情", "账户", "最近交易", "策略归因", "combo", "权益 500.00"):
+            self.assertIn(keyword, ctx)
+        self.assertNotIn("账本不可用", ctx)
+
     def test_tutor_socratic_reset_starts_lesson_with_context(self):
         self._configure()
-        with self._mock.patch("paper.tutor._call_deepseek", return_value="先思考一个问题…") as mocked:
-            result = paper_bot.tutor_chat("开始上课", mode="socratic", reset=True)
+        fake_ticker = {"lastPrice": 64000, "riseFallRate": 0.01, "fundingRate": 0.001}
+        with self._mock.patch("paper.market.fetch_mexc", return_value=fake_ticker):
+            with self._mock.patch("paper.tutor._call_deepseek", return_value="先思考一个问题…") as mocked:
+                result = paper_bot.tutor_chat("开始上课", mode="socratic", reset=True)
         self.assertTrue(result["ok"])
         instructions, input_items = mocked.call_args[0][0], mocked.call_args[0][1]
-        # 知识库在 instructions；苏格拉底引导 system 作为 input 首条
+        # 知识库 + 实时实操数据在 instructions（每轮动态刷新）；教学引导 system 作为 input 首条
         self.assertIn("苏格拉底", instructions)
-        self.assertIn("【当前实操数据】", input_items[0]["content"])
+        self.assertIn("【当前实操数据（实时，来自本地账本）】", instructions)
+        self.assertIn("【教学动作】", input_items[0]["content"])
         self.assertIn("只问一个引导性问题", input_items[0]["content"])
         # 切片是拷贝：末尾即最新 user 消息（"开始上课"）
         self.assertEqual(input_items[-1]["role"], "user")

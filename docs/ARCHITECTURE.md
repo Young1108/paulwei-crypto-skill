@@ -86,7 +86,7 @@ web/                                # 前端控制台（原生，零依赖）
 ├── styles.css                      # 设计 token + 全部样式（响应式）
 └── app.js                          # 交互逻辑（渲染/SSE/轮询/K线 canvas/回测）
 
-tests/                              # unittest 测试套件（105 用例）
+tests/                              # unittest 测试套件（106 用例）
 ├── test_paper_bot.py               # 引擎层测试（含回测引擎）
 └── test_paper_server.py            # 服务层测试（AutoTick/Bench 等）
 ```

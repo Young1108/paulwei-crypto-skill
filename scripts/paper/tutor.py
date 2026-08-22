@@ -162,14 +162,56 @@ def build_system_prompt():
   策略实验室=实时独立账户对比；策略回测=历史 K 线检验（胜率/盈亏比/回撤）。
 
 【个性化】
-- 用户实操数据会以 <当前实操数据> 注入，点评时要结合这些真实数据（如某策略回测
-  垫底、某笔交易违反了什么原则）。
-- 教学优先结合用户自己的交易与回测结果举例，让学习落地。
+- 用户实操数据会以「【当前实操数据】」注入（**每轮对话都是最新快照**：实时行情/账户权益/
+  持仓与未实现盈亏/挂单/最近交易/策略归因/策略实验室战绩/回测排行）。
+- 回答**必须引用这些真实数字**（如"你当前权益 X U、最近一笔 trend 止损 -Y U、回测里 breakout
+  垫底"），教学优先结合用户自己的交易与回测结果举例，让学习落地。不要泛泛而谈。
 """
 
 
+def _bench_summary():
+    """策略实验室战绩：data/bench/{mode}.json 聚合（实时跑出的独立账户结果）。"""
+    bench_dir = ROOT_DIR / "data" / "bench"
+    if not bench_dir.exists():
+        return []
+    rows = []
+    for path in sorted(bench_dir.glob("*.json")):
+        try:
+            with path.open("r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        trades = data.get("closed_trades", [])
+        pnl = sum(t.get("realized_pnl", 0.0) for t in trades)
+        rows.append(
+            f"{path.stem}: 权益{float(data.get('equity', 0)):.1f}U 交易{len(trades)}笔 "
+            f"净盈亏{pnl:+.1f}U"
+        )
+    return rows
+
+
+def _live_ticker():
+    """实时行情快照（失败静默降级，返回 None）。"""
+    try:
+        from .market import fetch_mexc
+        from .constants import MEXC_SYMBOL
+        data = fetch_mexc("contract/ticker", symbol=MEXC_SYMBOL)
+        if not isinstance(data, dict):
+            return None
+        return {
+            "price": float(data.get("lastPrice") or 0),
+            "change_pct_24h": float(data.get("riseFallRate") or 0) * 100,
+            "funding_rate_pct": float(data.get("fundingRate") or 0) * 100,
+        }
+    except Exception:  # noqa: BLE001 - 行情拿不到不影响教学
+        return None
+
+
 def build_context_payload(state_path=None):
-    """从账本 + 回测缓存拼装当前实操数据（供个性化教学）。"""
+    """拼装当前实操数据（实时行情 + 账本 + 持仓 + 复盘 + 策略实验室 + 回测）。
+
+    每次对话都会重新调用，保证导师看到的是最新状态（模拟跑盘结果即时可见）。
+    """
     parts = []
     state = None
     if state_path:
@@ -178,42 +220,107 @@ def build_context_payload(state_path=None):
             state = load_state(Path(state_path))
         except PaperBotError:
             state = None
+
+    ticker = _live_ticker()
+    if ticker and ticker["price"]:
+        parts.append(
+            f"- 实时行情: BTC {ticker['price']:,.1f} | 24h {ticker['change_pct_24h']:+.2f}% | "
+            f"资金费率 {ticker['funding_rate_pct']:+.4f}%"
+        )
+    else:
+        parts.append("- 实时行情: 暂不可用（网络/行情源异常）")
+
     if state:
-        market = state.get("last_market_timestamp") and "已获取" or "未获取"
         settings = state.get("settings", {})
         parts.append(
             f"- 策略模式: {settings.get('strategy_mode', 'strict')} | "
-            f"自动确认挂单: {'开' if settings.get('auto_confirm_orders') else '关'}"
+            f"自动确认挂单: {'开' if settings.get('auto_confirm_orders') else '关'} | "
+            f"冷却: {settings.get('proposal_cooldown_seconds', 180)}s"
         )
-        parts.append(f"- 权益: {state.get('equity', 0)} U | 持仓: {len(state.get('positions', []))} | "
-                     f"挂单: {len(state.get('open_orders', []))}")
-        trades = state.get("closed_trades", [])
-        if trades:
-            recent = trades[-3:]
-            parts.append("- 最近交易: " + " | ".join(
-                f"{t.get('strategy_mode')} {t.get('reason')} {t.get('realized_pnl', 0):+.2f}U"
-                for t in recent
+        parts.append(
+            f"- 账户: 权益 {float(state.get('equity', 0)):.2f} U | 现金 {float(state.get('cash_balance', 0)):.2f} U | "
+            f"初始 {float(state.get('initial_balance', 0)):.2f} U | 最大回撤 {float(state.get('max_drawdown_pct', 0)):.2f}%"
+        )
+        risk_state = "锁定(日损)" if state.get("risk_locked") else ("暂停" if state.get("trading_paused") else "正常")
+        parts.append(f"- 风控: {risk_state}")
+
+        positions = state.get("positions", [])
+        if positions:
+            for pos in positions:
+                unrealized = 0.0
+                if ticker and ticker["price"]:
+                    from .execution import realized_pnl
+                    unrealized = realized_pnl(
+                        pos["side"], pos["entry_price"], ticker["price"], pos["remaining_contracts"]
+                    )
+                parts.append(
+                    f"- 持仓: {pos['side']} {pos['remaining_contracts']}张 @{pos['entry_price']} "
+                    f"| 止损 {pos.get('stop_loss')} | 止盈 {pos.get('take_profits')} "
+                    f"| 未实现盈亏 {unrealized:+.2f}U"
+                )
+        else:
+            parts.append("- 持仓: 无")
+
+        orders = state.get("open_orders", [])
+        if orders:
+            parts.append("- 挂单: " + " | ".join(
+                f"{o.get('side')}@{o.get('price')} {o.get('contracts')}张" for o in orders
             ))
         else:
+            parts.append("- 挂单: 无")
+        plans = [p for p in state.get("pending_plans", []) if p.get("status") == "pending"]
+        parts.append(f"- 待确认草案: {len(plans)} 个")
+
+        trades = state.get("closed_trades", [])
+        if trades:
+            recent = trades[-5:]
+            lines = []
+            for t in recent:
+                lines.append(
+                    f"{t.get('strategy_mode')}/{t.get('setup_type')} {t.get('reason')} "
+                    f"{t.get('entry_price')}→{t.get('exit_price')} {t.get('realized_pnl', 0):+.2f}U"
+                )
+            parts.append("- 最近交易(5笔): " + "；".join(lines))
+        else:
             parts.append("- 最近交易: 无（尚未平仓任何模拟单）")
+
+        # 策略归因（按净盈亏降序，含亏损）
+        try:
+            from .reporting import strategy_breakdown
+            breakdown = strategy_breakdown(state)
+            top_attr = sorted(breakdown, key=lambda b: b.get("net_pnl_usdt", 0), reverse=True)[:3]
+            if top_attr:
+                parts.append("- 策略归因: " + " | ".join(
+                    f"{b['strategy_mode']} {b['net_pnl_usdt']:+.1f}U/{b['trade_count']}笔"
+                    for b in top_attr
+                ))
+        except Exception:  # noqa: BLE001
+            pass
     else:
         parts.append("- 实操数据: 账本不可用（未初始化）")
+
+    # 策略实验室（实时跑出的独立账户战绩）
+    try:
+        bench_rows = _bench_summary()
+        if bench_rows:
+            parts.append("- 策略实验室: " + "；".join(bench_rows))
+    except Exception:  # noqa: BLE001
+        pass
 
     # 回测排行（若最近跑过，从缓存读）
     try:
         from .backtest import _BACKTEST_CACHE
         if _BACKTEST_CACHE:
             newest = max(_BACKTEST_CACHE.values(), key=lambda item: item[0])
-            candles = newest[1]
             from .backtest import backtest_all
-            results = backtest_all(candles, include_trades=False)
+            results = backtest_all(newest[1], include_trades=False)
             top = [r for r in results if r.get("ok")][:3]
             if top:
                 parts.append("- 最近回测 Top3: " + " | ".join(
                     f"{r['strategy_mode']} {r['net_pnl_usdt']:+.1f}U 胜率{r['win_rate_pct']}%"
                     for r in top
                 ))
-    except Exception:  # noqa: BLE001 - 上下文拼装失败不影响对话
+    except Exception:  # noqa: BLE001
         pass
 
     return "\n".join(parts) if parts else "- 实操数据: 无"
@@ -309,23 +416,27 @@ def tutor_chat(message, mode=MODE_CHAT, reset=False, state_path=None):
     if not history:
         history = [{"role": "system", "content": build_system_prompt()}]
 
-    # 苏格拉底模式的会话起始引导：若历史只有 system（新课），注入引导指令
+    # 苏格拉底模式的会话起始引导：若历史只有 system（新课），注入教学指令（实操数据统一走 instructions）
     if mode == MODE_SOCRATIC and len([m for m in history if m["role"] != "system"]) == 0:
-        context = build_context_payload(state_path)
         history = history[:1] + [{
             "role": "system",
             "content": (
-                "【当前实操数据】\n" + context + "\n【教学动作】\n"
-                "现在开始一节苏格拉底式教学课。先观察用户实操数据，从发现的一个问题"
-                "（或值得深挖的概念）切入，**只问一个引导性问题**，不要自己回答。"
+                "【教学动作】\n"
+                "现在开始一节苏格拉底式教学课。先观察【当前实操数据】（每轮都会更新为你的最新状态），"
+                "从发现的一个问题（或值得深挖的概念）切入，**只问一个引导性问题**，不要自己回答。"
                 "开头用一句话点出本节课主题，然后提问。"
             ),
         }]
 
     history.append({"role": "user", "content": message})
 
-    # Responses API 拆分：第一条 system 作为 instructions，其余（引导 system + 对话）作为 input
-    instructions = history[0]["content"] if history and history[0].get("role") == "system" else build_system_prompt()
+    # Responses API 拆分：知识库 + 最新实操数据作为 instructions（每轮动态刷新），
+    # 引导 system + 对话历史作为 input
+    instructions = (
+        history[0]["content"]
+        if history and history[0].get("role") == "system"
+        else build_system_prompt()
+    ) + "\n\n【当前实操数据（实时，来自本地账本）】\n" + build_context_payload(state_path)
     input_items = history[1:] if history and history[0].get("role") == "system" else history
     reply = _call_deepseek(instructions, input_items, config["api_key"], config["model"], config["base_url"])
     history.append({"role": "assistant", "content": reply})
