@@ -6,6 +6,11 @@
 
 ## 0. 通用约定
 
+所有 POST 请求（含本地免登录模式）都要带 `X-Paper-CSRF: 1`，缺失或错误返回 403。启用认证时禁止跨域预检，未登录访问 API（包括 SSE）返回 401，受保护页面返回 303 到 `/login`。
+
+- `GET /login` 展示中文表单。`POST /login` 使用 URL 编码的 `username` 和 `password`，成功返回 JSON 并设置 24 小时 HttpOnly 会话 Cookie，失败返回 401，限速返回 429。
+- `POST /logout` 注销当前会话并清除 Cookie。会话失效后 SSE 在下次推送前断开。
+
 **响应格式**（除 SSE 流与静态文件外）：
 
 ```jsonc
@@ -296,5 +301,5 @@ python3 scripts/paper_bot.py backtest --interval Min60 --days 30 --modes combo,m
 1. **前端约定**：`app.js` 用 `api(path, body)` 统一封装（自动抛错 + toast），K 线刷新走独立的静默 fetch（避免闪禁操作按钮）
 2. **写操作会刷新状态**：完成后应重新拉 `/api/status` 或等 SSE 推送
 3. **错误文案**：`error` 字段是面向用户的完整中文/英文说明，可直接展示
-4. **无鉴权**：仅监听 `127.0.0.1`，不要暴露到公网
+4. **认证**：仅本机开发允许免登录，公网通过启用认证的 HTTPS 反代访问。
 5. **CLI 等价**：除 `/api/events`、`/api/klines`、`/api/export/state`、bench 外，多数端点与 CLI 子命令一一对应（见 README「CLI 命令参考」）
