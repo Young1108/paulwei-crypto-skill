@@ -3,6 +3,32 @@
    设计原则：层级清晰 / 反馈即时 / 动画克制（≤160ms）
    ============================================ */
 
+.login-page {
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.panel.login-card {
+  width: min(100%, 380px);
+  padding: 32px;
+}
+
+.login-card form {
+  display: grid;
+  gap: 18px;
+  margin-top: 26px;
+}
+
+.login-card [role="alert"] {
+  color: var(--red);
+  font-size: 14px;
+}
+
+.login-card [role="alert"]:empty {
+  display: none;
+}
+
 :root {
   color-scheme: dark;
   --bg: #0c0e11;

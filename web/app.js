@@ -176,13 +176,19 @@ function log(label, payload) {
   els.logView.textContent = `[${time}] ${label}\n${JSON.stringify(payload, null, 2)}\n\n` + els.logView.textContent;
 }
 
+document.getElementById("logout").addEventListener("click", async () => {
+  await api("/logout", {});
+  window.location.replace("/login");
+});
+
 async function api(path, body = null) {
   setBusy(true);
   try {
     const options = body
-      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      ? { method: "POST", headers: { "Content-Type": "application/json", "X-Paper-CSRF": "1" }, body: JSON.stringify(body) }
       : { method: "GET" };
     const response = await fetch(path, options);
+    if (response.status === 401) window.location.replace("/login");
     const payload = await response.json();
     if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
     connectionState = "ok";
