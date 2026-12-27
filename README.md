@@ -183,6 +183,8 @@ python3 scripts/paper_server.py --host 127.0.0.1 --port 8787
 
 然后打开 [http://127.0.0.1:8787](http://127.0.0.1:8787)。
 
+未设置认证变量时仅限 `127.0.0.1` 本地开发免登录。公网部署请按[腾讯云 HTTPS 部署指南](deploy/README.md)配置登录、systemd 和 nginx。脚本调用所有 POST 接口时需带 `X-Paper-CSRF: 1`。
+
 隔离演练账本可指定独立路径：
 
 ```bash

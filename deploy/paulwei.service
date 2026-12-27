@@ -1,0 +1,23 @@
+[Unit]
+Description=Paul Wei BTC paper console
+After=network.target
+
+[Service]
+Type=simple
+User=paulwei
+Group=paulwei
+WorkingDirectory=/opt/paulwei
+EnvironmentFile=/etc/paulwei/paper.env
+ExecStart=/usr/bin/python3 -B scripts/paper_server.py --host 127.0.0.1 --port 8787 --behind-nginx
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/paulwei/data
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

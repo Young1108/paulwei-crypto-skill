@@ -6,6 +6,7 @@
 
 ## [Unreleased] — 2026-12-27
 
+- 增加腾讯云 nginx HTTPS 站点、systemd 低权限服务和部署验证步骤。
 - 控制台新增中文登录页、退出登录入口和会话失效跳转。
 - 服务端新增单用户 PBKDF2 登录、会话过期与注销、IP 限速和 SSE 会话检查。所有 POST 需要 `X-Paper-CSRF: 1`。
 
