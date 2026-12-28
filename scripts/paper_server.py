@@ -570,7 +570,7 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
     def authorized(self, path):
         if not self.auth or self.auth.valid(self.headers):
             return True
-        if path.startswith("/api/"):
+        if path.startswith("/api/") or path == "/logout":
             self.send_json({"ok": False, "error": "请先登录"}, status=401)
         else:
             self.redirect("/login")

@@ -106,6 +106,9 @@ class PaperAuthTest(unittest.TestCase):
         self.sign_in()
         with mock.patch.object(paper_auth.time, "monotonic", return_value=paper_auth.time.monotonic() + 86401):
             self.assertEqual(self.request("/api/health")[0], 401)
+            status, headers, _ = self.request("/logout", "{}")
+            self.assertEqual(status, 401)
+            self.assertEqual(headers.get_content_type(), "application/json")
 
     def test_startup_guards(self):
         with mock.patch.dict(os.environ, self.config):
