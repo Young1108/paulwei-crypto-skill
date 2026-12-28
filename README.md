@@ -84,7 +84,8 @@ paulwei-crypto-skill/
 │   ├── index.html
 │   ├── styles.css
 │   └── app.js
-├── tests/                        # 测试套件（unittest，77 用例）
+├── tests/                        # 测试套件（unittest，112 用例）
+│   ├── test_paper_auth.py
 │   ├── test_paper_bot.py
 │   └── test_paper_server.py
 ├── data/                         # 本地账本（gitignore，不入库）
@@ -181,6 +182,8 @@ python3 scripts/paper_server.py --host 127.0.0.1 --port 8787
 ```
 
 然后打开 [http://127.0.0.1:8787](http://127.0.0.1:8787)。
+
+未设置认证变量时仅限 `127.0.0.1` 本地开发免登录。公网部署请按[腾讯云 HTTPS 部署指南](deploy/README.md)配置登录、systemd 和 nginx。脚本调用所有 POST 接口时需带 `X-Paper-CSRF: 1`。
 
 隔离演练账本可指定独立路径：
 
@@ -340,7 +343,7 @@ PAULWEI_MARKET_PROXY_MODE=system PAULWEI_MARKET_HTTP_CLIENT=urllib python3 scrip
 python3 -m unittest discover -s tests -q
 ```
 
-106 个用例覆盖：策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、自动确认挂单、复盘沉淀、回测引擎、CLI 全链路等。
+112 个用例覆盖：登录与会话、CSRF、限速、策略各模式 placeable/wait 路径、共振仓位、风控锁定、撮合幂等、备份、K 线解析（含缓存隔离）、自动确认挂单、复盘沉淀、回测引擎、CLI 全链路等。
 
 > 提交与开发约定（commit 规范、模块边界、新增策略步骤）见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 

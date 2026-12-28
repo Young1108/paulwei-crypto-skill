@@ -189,7 +189,7 @@ python3 -c "import urllib.request,json; print(json.load(urllib.request.urlopen('
 
 ## 7. 运维红线
 
-1. **只监听回环地址**（默认 `127.0.0.1`），不要把 8787 暴露公网（无鉴权）
+1. **只监听回环地址**（默认 `127.0.0.1`），不要把 8787 暴露公网。腾讯云部署使用 [systemd 与 nginx HTTPS 部署指南](../deploy/README.md)，启用 `--behind-nginx` 和 `PAPER_AUTH_USER`、`PAPER_AUTH_PASSWORD_HASH`。
 2. **不要**把 `data/`（账本/备份/bench）提交到 git（已在 `.gitignore`）
 3. 修改 `constants.py` 路径解析后，务必验证 `DEFAULT_STATE_PATH` / `ANALYZE_SCRIPT` 存在
 4. launchd 场景下**不要**用 `nohup`/`&` 后台手动起服务，两套机制会互相打架

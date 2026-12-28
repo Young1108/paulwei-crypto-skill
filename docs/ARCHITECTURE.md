@@ -18,7 +18,7 @@
 │                        外部世界（只读）                          │
 │   MEXC 合约行情/K线（公共 API）          analyze.py 结构分析     │
 └───────────────┬───────────────────────────────┬───────────────┘
-                │ HTTP（无鉴权，仅本机回环）        │ subprocess
+                │ HTTP（本机或 nginx 反代）         │ subprocess
 ┌───────────────▼───────────────┐   ┌────────────▼──────────────┐
 │   paper_server.py（Web 层）     │   │  paper_bot.py（CLI 门面）   │
 │  · HTTP API（~25 端点）         │   │  · 12 个子命令              │
@@ -86,7 +86,7 @@ web/                                # 前端控制台（原生，零依赖）
 ├── styles.css                      # 设计 token + 全部样式（响应式）
 └── app.js                          # 交互逻辑（渲染/SSE/轮询/K线 canvas/回测）
 
-tests/                              # unittest 测试套件（106 用例）
+tests/                              # unittest 测试套件（112 用例）
 ├── test_paper_bot.py               # 引擎层测试（含回测引擎）
 └── test_paper_server.py            # 服务层测试（AutoTick/Bench 等）
 ```
@@ -387,7 +387,7 @@ plan ──▶ order ──▶ position ──▶ trade
 **边界**
 - 不执行真实交易、不保存真实账户凭据；合规红线见 README「项目边界」
 - 行情时效依赖 MEXC 可用性；`market.py` 有 30s 陈旧判定
-- launchd 常驻仅 macOS；其他平台需自行做 systemd/计划任务
+- macOS 用 launchd 常驻，Linux 用 systemd + nginx。单进程内的 `paper_auth.py` 管理会话及登录限速，重启清空两者。
 - 单进程内并发；Bench 与 AutoTick 共用进程（各自独立线程）
 
 **已规划的演进方向**

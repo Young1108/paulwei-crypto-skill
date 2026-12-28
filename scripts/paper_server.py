@@ -10,12 +10,12 @@ import json
 import mimetypes
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlparse, parse_qs
 
+import paper_auth
 import paper_bot
 
 
@@ -557,6 +557,44 @@ BENCH = BenchController()
 class PaperRequestHandler(BaseHTTPRequestHandler):
     server_version = "PaperBotHTTP/1.0"
 
+    @property
+    def auth(self):
+        return self.server.auth
+
+    def redirect(self, path):
+        self.send_response(303)
+        self.send_header("Location", path)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def authorized(self, path):
+        if not self.auth or self.auth.valid(self.headers):
+            return True
+        if path.startswith("/api/") or path == "/logout":
+            self.send_json({"ok": False, "error": "请先登录"}, status=401)
+        else:
+            self.redirect("/login")
+        return False
+
+    def login(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 8192:
+                raise ValueError
+            fields = parse_qs(self.rfile.read(length).decode(), max_num_fields=2)
+        except ValueError:
+            self.send_json({"ok": False, "error": "表单无效"}, status=400)
+            return
+        ip = self.client_address[0]
+        if self.auth.behind_nginx:
+            ip = self.headers.get("X-Real-IP", ip)
+        status, token = self.auth.login(ip, fields.get("username", [""])[0], fields.get("password", [""])[0])
+        if token:
+            self.auth.logout(self.headers)
+            self.send_json({"ok": True}, extra_headers={"Set-Cookie": self.auth.cookie(token)})
+        else:
+            self.send_json({"ok": False, "error": "登录失败"}, status=status)
+
     def log_message(self, fmt, *args):
         sys.stderr.write("[paper-server] " + fmt % args + "\n")
 
@@ -566,8 +604,9 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:%s" % self.server.server_port)
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        if not self.auth:
+            self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:%s" % self.server.server_port)
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
         for key, value in (extra_headers or {}).items():
             self.send_header(key, value)
         self.end_headers()
@@ -578,11 +617,13 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
             path = "/index.html"
         relative = path.lstrip("/")
         file_path = (WEB_DIR / relative).resolve()
-        if not str(file_path).startswith(str(WEB_DIR.resolve())) or not file_path.exists():
+        if WEB_DIR.resolve() not in file_path.parents or not file_path.is_file():
             self.send_json({"ok": False, "error": "not found"}, status=404)
             return
         content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
         body = file_path.read_bytes()
+        if self.auth and file_path.name == "index.html":
+            body = body.replace(b'id="logout" hidden', b'id="logout"')
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -604,6 +645,9 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
         return getattr(self.server, "paper_state_path", None)
 
     def do_OPTIONS(self):
+        if self.auth:
+            self.send_error(405)
+            return
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:%s" % self.server.server_port)
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -612,6 +656,14 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/login":
+            if self.auth and not self.auth.valid(self.headers):
+                self.send_static("/login.html")
+            else:
+                self.redirect("/")
+            return
+        if parsed.path not in ("/styles.css", "/login.js") and not self.authorized(parsed.path):
+            return
         if parsed.path == "/api/status":
             self.handle_api("status", {})
             return
@@ -709,13 +761,21 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "keep-alive")
-        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:%s" % self.server.server_port)
+        if not self.auth:
+            self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:%s" % self.server.server_port)
         self.end_headers()
         try:
             while True:
                 _state_dirty.wait(timeout=2.0)
                 _state_dirty.clear()
+                if self.auth and not self.auth.valid(self.headers):
+                    self.close_connection = True
+                    return
                 payload = self._status_snapshot()
+                # A market request can outlast the session.
+                if self.auth and not self.auth.valid(self.headers):
+                    self.close_connection = True
+                    return
                 data = json.dumps({"type": "status", "payload": payload}, ensure_ascii=False)
                 self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
                 self.wfile.flush()
@@ -726,12 +786,25 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path != "/login" and not self.authorized(parsed.path):
+            return
+        if self.headers.get("X-Paper-CSRF") != "1":
+            self.send_json({"ok": False, "error": "CSRF 校验失败"}, status=403)
+            return
+        if self.auth:
+            if parsed.path == "/login":
+                self.login()
+                return
+            if parsed.path == "/logout":
+                self.auth.logout(self.headers)
+                self.send_json({"ok": True}, extra_headers={"Set-Cookie": self.auth.cookie("")})
+                return
         if not parsed.path.startswith("/api/"):
             self.send_json({"ok": False, "error": "not found"}, status=404)
             return
         try:
             payload = self.read_json_body()
-            self.handle_api(parsed.path.removeprefix("/api/"), payload)
+            self.handle_api(parsed.path[len("/api/"):], payload)
         except paper_bot.PaperBotError as exc:
             self.send_json({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:  # noqa: BLE001 - HTTP 边界统一转 JSON。
@@ -928,13 +1001,17 @@ def main():
     parser = argparse.ArgumentParser(description="Run local BTC paper bot web UI.")
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--behind-nginx", action="store_true", help="Require authentication and HTTPS cookies behind local nginx.")
     parser.add_argument("--state-path", help="Use an isolated paper ledger path for this server.")
     args = parser.parse_args()
 
     if not WEB_DIR.exists():
         raise SystemExit(f"web directory not found: {WEB_DIR}")
 
+    auth = paper_auth.load_auth(args.host, args.behind_nginx)
     server = ThreadingHTTPServer((args.host, args.port), PaperRequestHandler)
+    server.auth = auth
+    print("已启用登录保护" if auth else "警告：未设置认证环境变量，仅限 127.0.0.1 本地开发免登录", flush=True)
     server.paper_state_path = str(Path(args.state_path).expanduser().resolve()) if args.state_path else None
     AUTO_TICK.set_state_path(server.paper_state_path)
     print(f"Paper bot UI: http://{args.host}:{args.port}", flush=True)

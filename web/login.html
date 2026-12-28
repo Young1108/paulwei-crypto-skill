@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>登录 · BTC 模拟交易</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/login.js" defer></script>
+  </head>
+  <body class="login-page">
+    <main class="panel login-card">
+      <p class="eyebrow">MEXC BTC 永续 · 纯模拟盘</p>
+      <h1>登录 BTC 模拟交易</h1>
+      <form method="post" action="/login">
+        <label class="field">用户名<input name="username" autocomplete="username" required autofocus></label>
+        <label class="field">密码<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary" type="submit">登录</button>
+        <div role="alert"></div>
+      </form>
+    </main>
+  </body>
+</html>

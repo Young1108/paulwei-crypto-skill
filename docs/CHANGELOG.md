@@ -6,9 +6,19 @@
 
 ## [Unreleased] — 2026-12-28
 
+- 会话过期后登出返回 JSON 401 并触发登录跳转。
+- 兼容 Python 3.8 的静态文件与 API 路径处理。
+- 仅允许在回环地址启动控制台。
+
 ### Added — GitHub Actions CI
 
 - 每次 push 和 pull request 自动检查全仓空白字符、Python / JavaScript / Bash 语法并运行全量 unittest。清理 3 处 Markdown 行尾空格。
+
+## [Unreleased] — 2026-12-27
+
+- 增加腾讯云 nginx HTTPS 站点、systemd 低权限服务和部署验证步骤。
+- 控制台新增中文登录页、退出登录入口和会话失效跳转。
+- 服务端新增单用户 PBKDF2 登录、会话过期与注销、IP 限速和 SSE 会话检查。所有 POST 需要 `X-Paper-CSRF: 1`。
 
 ## [Unreleased] — 2026-08-07
 
