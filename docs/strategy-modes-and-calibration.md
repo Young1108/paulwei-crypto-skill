@@ -31,7 +31,7 @@
 
 ## 3. 实盘标定（BTC-Trading-Since-2020）
 
-脚本：`scripts/calibrate_short_setup.py`  
+脚本：`scripts/calibrate_short_setup.py`\
 输出：`references/calibration_short_setup.json`
 
 基于 `api-v1-execution-tradeHistory.csv` 中 **51,187** 笔卖出成交（滚动均线就绪后）：

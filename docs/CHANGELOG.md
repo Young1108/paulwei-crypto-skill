@@ -10,6 +10,10 @@
 - 兼容 Python 3.8 的静态文件与 API 路径处理。
 - 仅允许在回环地址启动控制台。
 
+### Added — GitHub Actions CI
+
+- 每次 push 和 pull request 自动检查全仓空白字符、Python / JavaScript / Bash 语法并运行全量 unittest。清理 3 处 Markdown 行尾空格。
+
 ## [Unreleased] — 2026-12-27
 
 - 增加腾讯云 nginx HTTPS 站点、systemd 低权限服务和部署验证步骤。
