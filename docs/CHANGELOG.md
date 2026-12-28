@@ -4,6 +4,12 @@
 
 ---
 
+## [Unreleased] — 2026-12-28
+
+### Added — GitHub Actions CI
+
+- 每次 push 和 pull request 自动检查全仓空白字符、Python / JavaScript / Bash 语法并运行全量 unittest。清理 3 处 Markdown 行尾空格。
+
 ## [Unreleased] — 2026-08-07
 
 ### Fixed — 导师每轮注入实时实操数据（模拟跑盘结果即时可见）

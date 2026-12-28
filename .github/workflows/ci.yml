@@ -1,0 +1,33 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Check whitespace across all tracked files
+        run: git diff --check "$(git hash-object -t tree /dev/null)" HEAD
+
+      - name: Check Python syntax
+        run: git ls-files -z '*.py' | xargs -0 python3 -W error -m py_compile
+
+      - name: Check JavaScript syntax
+        run: git ls-files -z '*.js' | xargs -0 -n1 node --check
+
+      - name: Check Bash syntax
+        run: git ls-files -z '*.sh' | xargs -0 -n1 bash -n
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -q
