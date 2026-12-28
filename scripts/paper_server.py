@@ -617,7 +617,7 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
             path = "/index.html"
         relative = path.lstrip("/")
         file_path = (WEB_DIR / relative).resolve()
-        if not file_path.is_relative_to(WEB_DIR.resolve()) or not file_path.is_file():
+        if WEB_DIR.resolve() not in file_path.parents or not file_path.is_file():
             self.send_json({"ok": False, "error": "not found"}, status=404)
             return
         content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
@@ -804,7 +804,7 @@ class PaperRequestHandler(BaseHTTPRequestHandler):
             return
         try:
             payload = self.read_json_body()
-            self.handle_api(parsed.path.removeprefix("/api/"), payload)
+            self.handle_api(parsed.path[len("/api/"):], payload)
         except paper_bot.PaperBotError as exc:
             self.send_json({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:  # noqa: BLE001 - HTTP 边界统一转 JSON。
