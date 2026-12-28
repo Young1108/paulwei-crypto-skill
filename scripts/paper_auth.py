@@ -30,12 +30,12 @@ def password_hash(password):
 def load_auth(host, behind_nginx):
     user = os.getenv("PAPER_AUTH_USER")
     encoded = os.getenv("PAPER_AUTH_PASSWORD_HASH")
-    if user is None and encoded is None and host == "127.0.0.1" and not behind_nginx:
+    if host != "127.0.0.1":
+        raise SystemExit("控制台仅支持 127.0.0.1，远程访问请使用 HTTPS 反代")
+    if user is None and encoded is None and not behind_nginx:
         return None
     if not user or not user.strip() or not encoded:
         raise SystemExit("必须同时设置 PAPER_AUTH_USER 和 PAPER_AUTH_PASSWORD_HASH")
-    if behind_nginx and host != "127.0.0.1":
-        raise SystemExit("--behind-nginx 仅支持 127.0.0.1")
     try:
         algorithm, rounds, salt, digest = encoded.split(":")
         salt, digest = bytes.fromhex(salt), bytes.fromhex(digest)

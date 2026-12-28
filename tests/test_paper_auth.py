@@ -108,6 +108,9 @@ class PaperAuthTest(unittest.TestCase):
             self.assertEqual(self.request("/api/health")[0], 401)
 
     def test_startup_guards(self):
+        with mock.patch.dict(os.environ, self.config):
+            with self.assertRaises(SystemExit):
+                paper_auth.load_auth("0.0.0.0", False)
         with mock.patch.dict(os.environ, {}, clear=True):
             self.server.auth = paper_auth.load_auth("127.0.0.1", False)
             self.assertIsNone(self.server.auth)
